@@ -1,0 +1,426 @@
+// Écran central : écouter la consigne, enregistrer une phrase (2 à 20 s), vérifier, envoyer.
+// L'enregistrement est écrit dans la base locale dès l'arrêt du micro : il survit à une coupure.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
+
+import '../data/db.dart';
+import '../data/images.dart';
+import '../data/recorder.dart';
+import '../data/session.dart';
+import '../data/sync.dart';
+import '../data/wav.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+
+enum Phase { idle, recording, processing, review, saved }
+
+class RecordScreen extends ConsumerStatefulWidget {
+  const RecordScreen({super.key, this.mode = 'guided', this.promptId});
+  final String mode; // guided | free | game | image
+  final int? promptId; // consigne précise (mission de jeu, image choisie)
+
+  @override
+  ConsumerState<RecordScreen> createState() => _RecordScreenState();
+}
+
+class _RecordScreenState extends ConsumerState<RecordScreen> {
+  Phase phase = Phase.idle;
+  List<dynamic> prompts = const [];
+  int idx = 0;
+  VoiceRecorder? rec;
+  StreamSubscription<double>? levelSub;
+  Timer? ticker;
+  DateTime? startedAt;
+  double elapsed = 0;
+  double lastLevel = 0;
+  List<double> levels = List.filled(32, 0.08);
+  String? draftId;
+  String? wavPath;
+  WavAnalysis? analysis;
+  String? error;
+  String? sendState; // sent | queued | failed
+  final transcription = TextEditingController();
+  final player = AudioPlayer();
+  bool playing = false;
+
+  /// Tous les modes sauf « libre » s'appuient sur une consigne.
+  bool get guided => widget.mode != 'free';
+  String get kind => const {'guided': 'sentence', 'game': 'game', 'image': 'image'}[widget.mode] ?? 'sentence';
+  List<dynamic> _filter(List<dynamic> list) =>
+      widget.promptId == null ? list : list.where((x) => x['id'] == widget.promptId).toList();
+  Map<String, dynamic>? get prompt =>
+      guided && prompts.isNotEmpty ? (prompts[idx % prompts.length] as Map).cast<String, dynamic>() : null;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkPrerequisites());
+    player.onPlayerComplete.listen((_) {
+      if (mounted) setState(() => playing = false);
+    });
+  }
+
+  void _checkPrerequisites() {
+    final s = ref.read(sessionProvider);
+    final here = '/enregistrer?mode=${widget.mode}${widget.promptId != null ? '&prompt=${widget.promptId}' : ''}';
+    final consent = '/consentement?next=${Uri.encodeComponent(here)}';
+    if (s.lang == null) return context.go('/');
+    if (!s.hasProfile) return context.go('/profil?next=${Uri.encodeComponent(consent)}');
+    if (s.consentId == null) return context.go(consent);
+    final n = ref.read(sessionProvider.notifier);
+    setState(() => prompts = _filter(n.cached('prompts.$kind')));
+    if (guided) {
+      n.prefetchCatalog().then((_) {
+        if (mounted) setState(() => prompts = _filter(n.cached('prompts.$kind')));
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    ticker?.cancel();
+    levelSub?.cancel();
+    rec?.dispose();
+    player.dispose();
+    transcription.dispose();
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    setState(() => error = null);
+    final dir = Directory(p.join((await getApplicationDocumentsDirectory()).path, 'echoguinee_audio'));
+    await dir.create(recursive: true);
+    final id = const Uuid().v4();
+    final path = p.join(dir.path, '$id.wav');
+    final r = ref.read(recorderFactoryProvider)();
+    String? err;
+    try {
+      err = await r.start(path);
+    } catch (e) {
+      err = 'Impossible de démarrer le micro : $e';
+    }
+    if (err != null) {
+      await r.dispose();
+      if (mounted) setState(() => error = err);
+      return;
+    }
+    rec = r;
+    draftId = id;
+    startedAt = DateTime.now();
+    levelSub = r.levels().listen((l) => lastLevel = l);
+    ticker = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      final t = DateTime.now().difference(startedAt!).inMilliseconds / 1000;
+      if (!mounted) return;
+      setState(() {
+        elapsed = t;
+        levels = [...levels.skip(1), (lastLevel * 1.6).clamp(0.08, 1.0)];
+      });
+      if (t >= maxSeconds) _stop(); // arrêt automatique à 20 s
+    });
+    setState(() {
+      phase = Phase.recording;
+      elapsed = 0;
+    });
+  }
+
+  Future<void> _stop() async {
+    final r = rec;
+    if (r == null) return;
+    rec = null;
+    ticker?.cancel();
+    await levelSub?.cancel();
+    setState(() => phase = Phase.processing);
+    try {
+      final path = await r.stop();
+      await r.dispose();
+      if (path == null) throw const FileSystemException('aucun fichier produit');
+      final a = analyzeWav(await File(path).readAsBytes());
+      final s = ref.read(sessionProvider);
+      final pr = prompt;
+      final meta = {
+        'id': draftId,
+        'language': s.lang,
+        'consent_id': s.consentId,
+        'mode': widget.mode,
+        'prompt_id': pr?['id'],
+        'context': {'intent': pr?['intent'], 'domain': pr?['domain'], 'client': 'mobile'},
+        'client_created_at': DateTime.now().toUtc().toIso8601String(),
+      };
+      // Sauvegarde immédiate sur l'appareil (brouillon).
+      await ref.read(dbProvider).upsert(OutboxItemsCompanion.insert(
+            id: draftId!,
+            status: 'draft',
+            metaJson: jsonEncode(meta),
+            audioPath: Value(path),
+            durationS: Value(a.duration),
+            label: (pr?['text_ref'] as String?) ?? 'Enregistrement libre',
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ));
+      setState(() {
+        wavPath = path;
+        analysis = a;
+        phase = Phase.review;
+      });
+    } catch (e) {
+      setState(() {
+        error = 'Impossible de préparer le fichier audio : $e';
+        phase = Phase.idle;
+      });
+    }
+  }
+
+  Future<void> _togglePlay() async {
+    if (playing) {
+      await player.stop();
+      setState(() => playing = false);
+    } else {
+      await player.play(DeviceFileSource(wavPath!));
+      setState(() => playing = true);
+    }
+  }
+
+  Future<void> _send() async {
+    final db = ref.read(dbProvider);
+    final item = await db.byId(draftId!);
+    if (item == null) return setState(() => error = 'Brouillon introuvable sur l’appareil.');
+    final meta = jsonDecode(item.metaJson) as Map<String, dynamic>;
+    final t = transcription.text.trim();
+    meta['transcription'] = t.isEmpty ? null : t;
+    await player.stop();
+    await db.patch(item.id, OutboxItemsCompanion(status: const Value('pending'), metaJson: Value(jsonEncode(meta))));
+    setState(() {
+      phase = Phase.saved;
+      sendState = null;
+      playing = false;
+    });
+    await ref.read(syncProvider).sync();
+    final after = await db.byId(item.id);
+    if (!mounted) return;
+    setState(() {
+      sendState = after?.status == 'sent' ? 'sent' : after?.status == 'failed' ? 'failed' : 'queued';
+      error = after?.status == 'failed' ? after?.error : null;
+    });
+  }
+
+  Future<void> _discard() async {
+    await player.stop();
+    if (draftId != null) await ref.read(dbProvider).remove(draftId!);
+    if (wavPath != null) {
+      try {
+        await File(wavPath!).delete();
+      } on FileSystemException {
+        // déjà supprimé
+      }
+    }
+    _reset(next: false);
+  }
+
+  void _reset({required bool next}) => setState(() {
+        draftId = null;
+        wavPath = null;
+        analysis = null;
+        sendState = null;
+        error = null;
+        playing = false;
+        transcription.clear();
+        levels = List.filled(32, 0.08);
+        elapsed = 0;
+        if (next && prompts.isNotEmpty) idx = (idx + 1) % prompts.length;
+        phase = Phase.idle;
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(sessionProvider);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(const {'guided': 'Enregistrement', 'game': 'Mission', 'image': 'Décris l’image'}[widget.mode] ?? 'Parler librement'),
+        actions: const [Padding(padding: EdgeInsets.only(right: 12), child: SyncChip())],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          if (guided && prompts.length > 1 && phase != Phase.saved)
+            Text('Phrase ${idx % prompts.length + 1} sur ${prompts.length}', style: const TextStyle(color: muted, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          if (phase == Phase.idle || phase == Phase.recording || phase == Phase.processing) ..._recordView(s),
+          if (phase == Phase.review && analysis != null) ..._reviewView(s),
+          if (phase == Phase.saved) ..._savedView(),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _recordView(Session s) {
+    final pr = prompt;
+    final blocked = guided && pr == null;
+    return [
+      if (pr?['image'] is Map) ...[
+        PromptImage(key: ValueKey('img-${(pr!['image'] as Map)['id']}'), api: s.api(), image: (pr['image'] as Map).cast<String, dynamic>()),
+        const SizedBox(height: 12),
+      ],
+      if (pr != null)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                widget.mode == 'game' ? 'Mission : dis-le dans ta langue' : widget.mode == 'image' ? 'Consigne' : 'Idée à dire dans ta langue, avec tes mots',
+                style: const TextStyle(color: muted, fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              Text(widget.mode == 'image' ? '${pr['text_ref']}' : '« ${pr['text_ref']} »',
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: navy)),
+            ]),
+          ),
+        ),
+      if (!guided) Notice('Dis une phrase de ton choix en ${s.langName ?? s.lang}. Une seule phrase, sans nom ni information personnelle.'),
+      if (blocked) const Notice('Chargement des phrases… Hors connexion, ouvre d’abord l’application une fois avec Internet.'),
+      const SizedBox(height: 22),
+      LevelBars(phase == Phase.recording ? levels : List.filled(32, 0.08), color: phase == Phase.recording ? orange : line),
+      const SizedBox(height: 22),
+      Center(
+        child: Semantics(
+          button: true,
+          label: phase == Phase.recording ? 'Arrêter l’enregistrement' : 'Commencer l’enregistrement',
+          child: GestureDetector(
+            onTap: phase == Phase.processing || blocked ? null : (phase == Phase.recording ? _stop : _start),
+            child: Container(
+              width: 112,
+              height: 112,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: blocked ? line : (phase == Phase.recording ? red : orange),
+                border: Border.all(color: Colors.white, width: 6),
+                boxShadow: [BoxShadow(color: navy.withValues(alpha: .15), blurRadius: 18, offset: const Offset(0, 6))],
+              ),
+              child: Icon(phase == Phase.recording ? Icons.stop_rounded : Icons.mic_rounded, size: 52, color: Colors.white),
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 14),
+      Center(
+        child: Text('${fmtSeconds(elapsed)} / ${fmtSeconds(maxSeconds)}',
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: navy, fontFeatures: [FontFeature.tabularFigures()])),
+      ),
+      const SizedBox(height: 4),
+      Center(
+        child: Text(
+          phase == Phase.recording ? 'Parle maintenant… appuie pour arrêter.' : phase == Phase.processing ? 'Préparation du fichier…' : 'Appuie pour enregistrer',
+          style: const TextStyle(color: muted),
+        ),
+      ),
+      const SizedBox(height: 6),
+      const Center(child: Text('Une seule phrase, entre 2 et 20 secondes. Endroit calme si possible.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 13))),
+      if (error != null) ...[const SizedBox(height: 14), Notice(error!, error: true)],
+    ];
+  }
+
+  List<Widget> _reviewView(Session s) {
+    final a = analysis!;
+    final ok = a.sendable;
+    Widget item(bool good, String text) => ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(good ? Icons.check_circle : Icons.cancel, color: good ? green : red),
+          title: Text(text),
+        );
+    return [
+      Icon(ok ? Icons.check_circle_outline : Icons.headphones, size: 52, color: ok ? green : orange),
+      Text('Écoute ton enregistrement', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
+      sectionGap,
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(children: [
+            IconButton.filled(
+              onPressed: _togglePlay,
+              style: IconButton.styleFrom(backgroundColor: navy),
+              icon: Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+              tooltip: playing ? 'Arrêter' : 'Écouter',
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: LevelBars(a.bars, height: 40)),
+            const SizedBox(width: 10),
+            Text(fmtSeconds(a.duration), style: const TextStyle(fontWeight: FontWeight.w700)),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 6),
+      item(a.durationOk, 'Durée : ${frNum(a.duration)} secondes${a.durationOk ? '' : ' (entre 2 et 20 s)'}'),
+      item(a.voiceOk, a.voiceOk ? 'Voix détectée' : 'Voix trop faible ou absente'),
+      item(a.loudOk, a.loudOk ? 'Pas de saturation' : 'Son saturé : éloigne un peu le téléphone'),
+      if (!a.formatOk) item(false, 'Format reçu : ${a.sampleRate} Hz, ${a.channels} canal(aux) — 16 kHz mono attendu'),
+      item(true, 'Langue : ${s.langName ?? s.lang}'),
+      ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: const Text('Je sais écrire ma langue (facultatif)', style: TextStyle(fontWeight: FontWeight.w700)),
+        children: [
+          TextField(
+            controller: transcription,
+            maxLength: 2000,
+            maxLines: 3,
+            decoration: const InputDecoration(hintText: 'Écris exactement ce que tu as dit'),
+          ),
+          const Text('Une autre personne vérifiera ton texte. Ce n’est pas obligatoire.', style: TextStyle(color: muted, fontSize: 13)),
+        ],
+      ),
+      if (error != null) ...[Notice(error!, error: true), const SizedBox(height: 10)],
+      const SizedBox(height: 10),
+      FilledButton.icon(onPressed: ok ? _send : null, icon: const Icon(Icons.send_rounded), label: const Text('Envoyer ma contribution')),
+      const SizedBox(height: 10),
+      OutlinedButton.icon(onPressed: _discard, icon: const Icon(Icons.refresh), label: const Text('Réenregistrer')),
+    ];
+  }
+
+  List<Widget> _savedView() {
+    final failed = sendState == 'failed';
+    final title = switch (sendState) {
+      'sent' => 'Merci ! Contribution envoyée.',
+      'failed' => 'Envoi refusé',
+      'queued' => 'Enregistrée sur ton téléphone',
+      _ => 'Envoi en cours…',
+    };
+    final text = switch (sendState) {
+      'sent' => 'Elle sera écoutée et vérifiée par l’équipe. Tes points seront confirmés après validation.',
+      'failed' => error ?? 'Le serveur a refusé ce fichier.',
+      'queued' => 'Pas de connexion au serveur pour l’instant : elle partira toute seule dès que possible.',
+      _ => '',
+    };
+    return [
+      const SizedBox(height: 20),
+      if (sendState == null) const Center(child: CircularProgressIndicator()),
+      if (sendState != null)
+        Icon(
+          failed ? Icons.cancel_outlined : sendState == 'queued' ? Icons.schedule : Icons.check_circle_outline,
+          size: 72,
+          color: failed ? red : sendState == 'queued' ? orange : green,
+        ),
+      const SizedBox(height: 10),
+      Text(title, textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 8),
+      Text(text, textAlign: TextAlign.center, style: const TextStyle(color: muted)),
+      const SizedBox(height: 24),
+      if (sendState != null) ...[
+        FilledButton(
+          onPressed: () => _reset(next: true),
+          child: Text(guided && prompts.length > 1 ? 'Phrase suivante' : 'Enregistrer une autre phrase'),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton(onPressed: () => context.go('/accueil'), child: const Text('Retour à l’accueil')),
+      ],
+    ];
+  }
+}

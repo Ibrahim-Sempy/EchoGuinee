@@ -1,0 +1,56 @@
+# 4. Plan d'implémentation et limites connues
+
+## État au 15/12/2026 (tranche 1 livrée)
+
+| Élément | État | Vérifié par |
+|---|---|---|
+| API FastAPI : auth, catalogue, locuteur, consentement, retrait | ✅ | pytest |
+| Envoi audio + vérification WAV serveur + idempotence | ✅ | pytest + test de fumée réel |
+| Annotation, validation indépendante, récompenses | ✅ | pytest + test de fumée réel |
+| Export WAV + CSV + contrôle de conformité | ✅ | pytest + test de fumée réel |
+| API partenaire (intentions télécom) | ✅ (démonstration) | pytest + test de fumée réel |
+| Web : accueil/langue, profil, consentement, enregistrement, vérification, envoi | ✅ | Chrome avec micro simulé (pas encore sur un vrai téléphone) |
+| Web : file hors ligne IndexedDB + resynchronisation | ✅ | Chrome (mode hors ligne simulé, par la session de test parallèle) |
+| Web : jeux (téléphone, marché), images, textes | ✅ compilé | idem |
+| Web : tableau de bord, annotation, validation, exports | ✅ compilé | idem |
+| Quiz sur voix validées (consentement « éducation » uniquement) | ✅ | pytest + Chrome |
+| Défis : objectif par langue, classement des régions (k-anonymat ≥ 3 locuteurs), niveau, XP, EchoCoins, 6 badges | ✅ | pytest + Chrome |
+| Relecture des textes proposés (validateur ≠ auteur, +5 XP à l'auteur) | ✅ | pytest + Chrome |
+| Admin : langues (ajout, ouverture, quota), consignes audio enregistrées dans le navigateur | ✅ | pytest + Chrome (micro simulé) |
+| Admin : phrases à faire dire (intention + paramètres contrôlés), activation | ✅ | pytest + Chrome |
+| Admin : équipe (rôles, désactivation qui coupe les sessions), clés partenaires (création, révocation) | ✅ | pytest + Chrome |
+| Classement des contributeurs (pseudonymes aléatoires, XP confirmés seulement, mineurs et équipe exclus) | ✅ API + mobile + web | pytest + parcours Windows + Chrome |
+| Parrainage (code = pseudonyme, 1 parrain max, pas de parrainage de soi ni croisé, parrain récompensé 50 XP à la 1re voix validée du filleul) | ✅ API + mobile + web (contributeur et tableau de bord équipe) | pytest + parcours Windows + Chrome |
+| 16 scènes illustrées (SVG maison, CC BY 4.0) à décrire, carrousel glissable + vignettes | ✅ | parcours Windows |
+| Défis des écoles / quartiers / communes | ⏳ étape suivante | — |
+| Application Flutter (contributeur) | ✅ onglets + six modules (Voix, Jeux, Images, Textes, Quiz « Nos langues » + écoute, Défis), profil, consentement + retrait, boîte d'envoi Drift hors ligne (voix et textes), synchro idempotente, mes contributions. Testé : 13 tests + parcours complet des six modules dans l'app Windows contre l'API. **Non testé : vrai micro sur téléphone** | `mobile/` |
+| PostgreSQL + MinIO via Docker | ⚙️ configuré, **non exécuté** (Docker non démarré sur la machine) | — |
+
+## Priorités jusqu'à la livraison (16/12/2026 12h00)
+1. **[P0] Test manuel sur téléphone** : ouvrir l'app en HTTPS (ex. `npx next dev --experimental-https` ou tunnel) et faire 3 enregistrements réels par langue pilote.
+2. **[P0] Aligner `backend/app/export_schema.json` sur le schéma CSV officiel du hackathon** (je ne l'ai pas reçu : les colonnes actuelles reprennent celles du prototype).
+3. **[P0] Enregistrer les consignes audio** en pular, soussou, maninka : *Espace équipe → Langues & consignes audio*, bouton « Enregistrer » sur chaque ligne (15 consignes par langue).
+4. [P1] Faire relire le texte de consentement (juriste / comité) et sa version orale.
+5. [P1] Collecte pilote + annotation/validation par au moins 2 personnes distinctes → premier export conforme.
+6. [P2] Démo partenaire télécom (`/api/v1/partner/v1/intents/ACHAT_PASS_INTERNET/expressions?lang=fuf`).
+
+**Quiz « Nos langues »** (`backend/app/quiz_culture.py`) : 16 questions de culture rédigées par l'équipe technique
+(régions, noms des langues, N'Ko, ajami). À **faire relire par un linguiste** avant diffusion large. Elles ne sont pas
+des données du corpus et ne rapportent aucun point. Le quiz d'écoute (vraies voix validées) s'y ajoute automatiquement.
+
+## Après le hackathon
+- **Étape 5** : Quiz (audios de référence validés uniquement), Défis par territoire, badges, classements (sans mineurs identifiables), parrainage, anti-fraude (plafonds journaliers, détection de doublons acoustiques).
+- **Flutter** : espace équipe (annotation/validation) ; `workmanager` pour la synchro quand l'app est fermée (aujourd'hui : au démarrage, au retour du réseau, toutes les 30 s app ouverte) ; stockage du jeton dans le trousseau sécurisé.
+- **Contes longs** : mode `tale` déjà prévu dans le modèle ; ajouter un enregistrement > 20 s stocké à part puis segmenté en phrases avant d'entrer dans le corpus.
+- **Mineurs** : table d'autorisation parentale + parcours dédié ; aujourd'hui la collecte vocale est **bloquée** (`is_minor`, majorité obligatoire).
+- Migrations versionnées avec Alembic (aujourd'hui : SQL généré depuis les modèles).
+- Limitation de débit (rate limiting) sur `/auth/device` et `/recordings`, journal d'audit des actions admin.
+
+## Limites connues (honnêtes)
+- La première utilisation exige une connexion (inscription anonyme + consentement serveur).
+- L'interface est en français ; l'accessibilité pour les non-lecteurs repose sur les pictogrammes, les grands boutons et les **consignes audio à enregistrer**. Aucune traduction d'interface n'a été inventée.
+- Sur iOS Safari, `MediaRecorder` produit du `audio/mp4` : la conversion WAV fonctionne en théorie (décodage Web Audio), **non testée** sur appareil iOS.
+- Le stockage S3 est implémenté mais non testé (aucun service S3 disponible ici) ; le stockage local est testé.
+- Le comptage « locuteurs » du tableau de bord compte les fiches pseudonymes : une personne qui change de téléphone compte deux fois.
+- Les images SVG ne sont créées que par le seed (contenu maîtrisé) ; tout futur téléversement d'images devra être assaini (risque XSS des SVG).
+- `ffprobe` n'est pas installé sur cette machine : la contre-vérification FFmpeg n'a pas été exercée (elle est incluse dans l'image Docker).

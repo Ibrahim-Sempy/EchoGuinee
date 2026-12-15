@@ -1,0 +1,28 @@
+{
+  "_comment": "Correspondance colonnes CSV -> champs EchoGuinée. A ALIGNER sur le schéma officiel du hackathon avant la livraison : modifier ce fichier, pas le code. Un champ inconnu est laissé vide, jamais inventé.",
+  "csv_filename": "donnees.csv",
+  "audio_dir": "audios",
+  "required": ["id_son", "fichier", "transcription_locale", "langue", "locuteur", "duree_s", "id_consentement"],
+  "columns": [
+    {"name": "id_son", "source": "recording.code"},
+    {"name": "fichier", "source": "recording.file"},
+    {"name": "langue", "source": "language.iso"},
+    {"name": "variante", "source": "variant.code"},
+    {"name": "transcription_locale", "source": "annotation.transcription"},
+    {"name": "phrase_fr", "source": "annotation.translation_fr"},
+    {"name": "duree_s", "source": "recording.duration_s"},
+    {"name": "debut_s", "source": "annotation.speech_start_s"},
+    {"name": "fin_s", "source": "annotation.speech_end_s"},
+    {"name": "locuteur", "source": "speaker.code"},
+    {"name": "genre", "source": "speaker.gender"},
+    {"name": "age", "source": "speaker.age_band"},
+    {"name": "region", "source": "speaker.region"},
+    {"name": "mode_collecte", "source": "recording.mode"},
+    {"name": "domaine", "source": "prompt.domain"},
+    {"name": "intention", "source": "annotation.intent"},
+    {"name": "parametres", "source": "annotation.params"},
+    {"name": "statut", "source": "recording.status"},
+    {"name": "id_consentement", "source": "consent.id"},
+    {"name": "date_collecte", "source": "recording.received_at"}
+  ]
+}
