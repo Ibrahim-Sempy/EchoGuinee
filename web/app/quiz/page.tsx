@@ -9,7 +9,12 @@ import { apiBlob, apiFetch } from "@/lib/api";
 import { ensureDevice, session } from "@/lib/session";
 
 type Q = { available: boolean; type?: "voice" | "culture"; pool_size: number; voice_pool_size?: number; question_id?: string; question?: string; audio_url?: string | null; options?: string[] };
-type A = { correct: boolean; answer: string; transcription: string | null; explanation?: string | null };
+type A = {
+  correct: boolean; answer: string; transcription: string | null; explanation?: string | null;
+  coins?: number; bonus?: number; streak?: number; wallet?: number; no_coins_reason?: string | null;
+};
+const WINS = ["Waouh !", "Bravo, champion !", "Incroyable !", "Tu gères !", "Excellent !", "Trop fort !"];
+const MISSES = ["Hihi, raté !", "Ha ha ! Même le griot se trompe parfois.", "Oups ! Presque…", "Raté ! On rigole, mais tu vas l’avoir.", "Ha ha, pas cette fois !"];
 
 export default function Quiz() {
   const [q, setQ] = useState<Q | null>(null);
@@ -72,7 +77,7 @@ export default function Quiz() {
           <>
             <div className="spread">
               <span className="badge neutral">{q.type === "culture" ? "Nos langues" : `Écoute · ${q.pool_size} voix validée${q.pool_size > 1 ? "s" : ""}`}</span>
-              <strong>Score : {score.ok} / {score.total}</strong>
+              <strong>{result?.wallet != null && <>🪙 {result.wallet} · </>}Score : {score.ok} / {score.total}</strong>
             </div>
             {q.type === "culture" ? (
               <div className="panel stack">
@@ -102,8 +107,23 @@ export default function Quiz() {
               })}
             </div>
             {result && (
+              <div key={score.total} className={`celebrate ${result.correct ? "win" : "miss"}`} role="status">
+                <div className="emoji" aria-hidden>{result.correct ? "🤩" : "😂"}</div>
+                <strong className="title">{result.correct ? WINS[score.total % WINS.length] : MISSES[score.total % MISSES.length]}</strong>
+                {result.correct && (result.coins ?? 0) > 0 && (
+                  <div className="coins">
+                    {Array.from({ length: Math.min(6, result.coins ?? 0) }, (_, i) => <span key={i} style={{ animationDelay: `${i * 0.1}s` }}>🪙</span>)}
+                    <div>+{result.coins} pièces{(result.bonus ?? 0) > 0 && ` (dont +${result.bonus} bonus de série 🔥)`}</div>
+                  </div>
+                )}
+                {result.correct && !result.coins && result.no_coins_reason && <div className="small">{result.no_coins_reason}</div>}
+                {result.correct && (result.streak ?? 0) >= 2 && <div className="small">Série de {result.streak} bonnes réponses 🔥</div>}
+                {!result.correct && <div className="small">Pas grave : retente ta chance !</div>}
+              </div>
+            )}
+            {result && (
               <div className={result.correct ? "success" : "notice"}>
-                {result.correct ? "Bravo !" : <>Pas tout à fait. Réponse : <strong>{result.answer}</strong>.</>}{" "}
+                {result.correct ? <>Bonne réponse : <strong>{result.answer}</strong>{/[.!?…]$/.test(result.answer.trim()) ? "" : "."}</> : <>La bonne réponse était : <strong>{result.answer}</strong>{/[.!?…]$/.test(result.answer.trim()) ? "" : "."}</>}{" "}
                 {result.transcription && <>Dans la langue : <strong>{result.transcription}</strong></>}
                 {result.explanation && <> {result.explanation}</>}
               </div>

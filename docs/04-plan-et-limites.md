@@ -7,7 +7,11 @@
 | API FastAPI : auth, catalogue, locuteur, consentement, retrait | ✅ | pytest |
 | Envoi audio + vérification WAV serveur + idempotence | ✅ | pytest + test de fumée réel |
 | Annotation, validation indépendante, récompenses | ✅ | pytest + test de fumée réel |
-| Export WAV + CSV + contrôle de conformité | ✅ | pytest + test de fumée réel |
+| Export WAV + CSV + contrôle de conformité, **au schéma officiel** (§ 4.3 : `id_son, fichier, phrase_fr, debut_s, fin_s, locuteur, genre, âge, région, statut`) ; compléments dans `metadonnees.csv` ; option « à revoir » | ✅ | pytest (en-tête exact, F/H, 30–49, validé / à revoir, 2 décimales) |
+| Quiz : pièces (2 par bonne réponse, +3 par série de 3, plafond 30/jour, sans XP), « Waouh ! » / rire en cas d'erreur, jouable hors connexion (réponses envoyées au retour du réseau) | ✅ API + mobile + web | pytest + parcours Windows |
+| Pseudonyme modifiable (3–20 caractères, unique, mots interdits, 3 changements/jour) ; réinitialisation par l'équipe | ✅ API + mobile + web | pytest + parcours Windows |
+| Admin : Contributeurs (pseudonymes, points, modération) et Quiz & pièces (statistiques) | ✅ | pytest + tsc |
+| Hors connexion (mobile) : voix, textes, quiz « Nos langues », Défis/progression (dernières données gardées) | ✅ | parcours Windows (serveur coupé) |
 | API partenaire (intentions télécom) | ✅ (démonstration) | pytest + test de fumée réel |
 | Web : accueil/langue, profil, consentement, enregistrement, vérification, envoi | ✅ | Chrome avec micro simulé (pas encore sur un vrai téléphone) |
 | Web : file hors ligne IndexedDB + resynchronisation | ✅ | Chrome (mode hors ligne simulé, par la session de test parallèle) |
@@ -28,7 +32,7 @@
 
 ## Priorités jusqu'à la livraison (16/12/2026 12h00)
 1. **[P0] Test manuel sur téléphone** : ouvrir l'app en HTTPS (ex. `npx next dev --experimental-https` ou tunnel) et faire 3 enregistrements réels par langue pilote.
-2. **[P0] Aligner `backend/app/export_schema.json` sur le schéma CSV officiel du hackathon** (je ne l'ai pas reçu : les colonnes actuelles reprennent celles du prototype).
+2. ✅ Schéma CSV officiel appliqué (`backend/app/export_schema.json`). Points à confirmer avec les organisateurs : tirets des tranches d'âge (« 30–49 » comme dans le document), tranche « 18–29 » (absente de l'exemple), genre « X » exporté vide, id_son au format `E` + 10 caractères.
 3. **[P0] Enregistrer les consignes audio** en pular, soussou, maninka : *Espace équipe → Langues & consignes audio*, bouton « Enregistrer » sur chaque ligne (15 consignes par langue).
 4. [P1] Faire relire le texte de consentement (juriste / comité) et sa version orale.
 5. [P1] Collecte pilote + annotation/validation par au moins 2 personnes distinctes → premier export conforme.

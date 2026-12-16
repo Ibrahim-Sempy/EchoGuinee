@@ -1,11 +1,13 @@
 """Règles métier partagées par les routes."""
 from __future__ import annotations
 
+import re as _re
 import secrets
+import unicodedata as _ud
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import schemas
@@ -66,6 +68,28 @@ def intent_by_code(db: Session, code: str | None) -> Intent | None:
 
 def speaker_of(db: Session, user: User) -> Speaker | None:
     return db.scalar(select(Speaker).where(Speaker.user_id == user.id))
+
+
+PSEUDO_RE = _re.compile(r"^[A-Za-z0-9_\-]{3,20}$")
+# Mots refusés (insultes courantes, rôles de l'équipe) : liste courte, complétée par la modération de l'équipe.
+PSEUDO_BANNED = ("admin", "valid", "annot", "echoguinee", "moderat", "connard", "salope", "encule",
+                 "merde", "batard", "fdp", "couille", "nazi", "hitler")
+
+
+def check_pseudonym(db: Session, user_id, raw: str) -> str:
+    """Pseudonyme choisi : 3 à 20 caractères (lettres sans accent, chiffres, _ et -), unique, sans insulte.
+    Les accents sont retirés pour qu'un code de parrainage reste facile à taper."""
+    value = _ud.normalize("NFKD", raw.strip()).encode("ascii", "ignore").decode()
+    value = value.replace(" ", "_")
+    if not PSEUDO_RE.match(value):
+        raise HTTPException(422, "Pseudonyme : 3 à 20 caractères, lettres, chiffres, _ ou - (sans espace).")
+    low = value.lower()
+    if any(b in low for b in PSEUDO_BANNED):
+        raise HTTPException(422, "Ce pseudonyme n'est pas autorisé. Choisis-en un autre.")
+    taken = db.scalar(select(User).where(func.lower(User.pseudonym) == low, User.id != user_id))
+    if taken:
+        raise HTTPException(409, "Ce pseudonyme est déjà pris.")
+    return value
 
 
 def user_out(db: Session, user: User) -> schemas.UserOut:

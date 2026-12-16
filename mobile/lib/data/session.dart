@@ -121,6 +121,98 @@ class SessionNotifier extends Notifier<Session> {
 
   Future<void> cache(String key, List<dynamic> value) => _p.setString('eg.cache.$key', jsonEncode(value));
 
+  /// Dernière réponse connue d'un écran (Défis, progression…) pour l'afficher hors connexion.
+  Map<String, dynamic>? cachedObj(String key) {
+    final raw = _p.getString('eg.obj.$key');
+    if (raw == null) return null;
+    try {
+      return (jsonDecode(raw) as Map).cast<String, dynamic>();
+    } on FormatException {
+      return null;
+    }
+  }
+
+  DateTime? cachedAt(String key) => DateTime.tryParse(_p.getString('eg.objAt.$key') ?? '');
+
+  Future<void> cacheObj(String key, Map<String, dynamic> value) async {
+    await _p.setString('eg.obj.$key', jsonEncode(value));
+    await _p.setString('eg.objAt.$key', DateTime.now().toIso8601String());
+  }
+
+  /// GET en ligne, sinon dernière réponse gardée. Renvoie (données, horsLigne).
+  Future<(Map<String, dynamic>?, bool)> getOrCached(String path, String key) async {
+    try {
+      final r = (await state.api().get(path) as Map).cast<String, dynamic>();
+      await cacheObj(key, r);
+      return (r, false);
+    } on ApiException catch (e) {
+      if (e.status != 0) rethrow;
+      return (cachedObj(key), true);
+    }
+  }
+
+  // ---- pseudonyme
+  Future<void> setPseudonym(String value) async {
+    await ensureDevice();
+    final r = await state.api().send('PUT', '/auth/me/pseudonym', {'pseudonym': value});
+    await _set('eg.pseudonym', (r as Map)['pseudonym'] as String?);
+    ref.invalidateSelf();
+  }
+
+  Future<void> refreshPseudonym() async {
+    if (state.token == null) return;
+    try {
+      final r = await state.api().get('/auth/me');
+      final v = (r as Map)['pseudonym'] as String?;
+      if (v != null && v != state.pseudonym) {
+        await _set('eg.pseudonym', v);
+        ref.invalidateSelf();
+      }
+    } on ApiException {
+      // hors connexion
+    }
+  }
+
+  // ---- quiz hors connexion : questions gardées + réponses en attente d'envoi
+  List<Map<String, dynamic>> pendingQuiz() =>
+      [for (final x in (jsonDecode(_p.getString('eg.quiz.pending') ?? '[]') as List)) (x as Map).cast<String, dynamic>()];
+
+  Future<void> queueQuiz(String questionId, String choice) async {
+    final l = pendingQuiz()..add({'question_id': questionId, 'choice': choice, 'offline': true});
+    await _p.setString('eg.quiz.pending', jsonEncode(l.length > 200 ? l.sublist(l.length - 200) : l));
+  }
+
+  /// Envoie les réponses jouées hors connexion ; renvoie les pièces gagnées.
+  Future<int> flushQuiz() async {
+    final l = pendingQuiz();
+    if (l.isEmpty || state.token == null) return 0;
+    var coins = 0, sent = 0;
+    try {
+      for (final a in l) {
+        try {
+          final r = await state.api().send('POST', '/quiz/answer', a);
+          coins += ((r as Map)['coins'] as int?) ?? 0;
+        } on ApiException catch (e) {
+          if (e.status == 0) rethrow; // plus de réseau : on garde le reste
+        }
+        sent++;
+      }
+    } on ApiException {
+      // hors connexion
+    }
+    await _p.setString('eg.quiz.pending', jsonEncode(l.sublist(sent)));
+    return coins;
+  }
+
+  Future<void> prefetchQuiz() async {
+    if (state.token == null) return;
+    try {
+      await cacheObj('quiz.pack', (await state.api().get('/quiz/pack') as Map).cast<String, dynamic>());
+    } on ApiException {
+      // hors connexion
+    }
+  }
+
   /// Garde les phrases à dire sur l'appareil dès qu'il y a du réseau.
   Future<void> prefetchCatalog() async {
     final api = state.api();
@@ -134,6 +226,8 @@ class SessionNotifier extends Notifier<Session> {
         final img = pr['image'];
         if (img is Map) await ensureImage(api, img['id'] as int, img['url'] as String);
       }
+      await prefetchQuiz();
+      await flushQuiz();
     } on ApiException {
       // hors connexion : on garde les caches existants
     }

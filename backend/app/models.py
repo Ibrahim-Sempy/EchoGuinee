@@ -395,6 +395,35 @@ class Referral(Base):
     rewarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class QuizAnswer(Base):
+    """Réponses au quiz : sert au plafond quotidien de pièces, aux séries et aux statistiques de l'équipe.
+    Le quiz n'alimente jamais le corpus."""
+
+    __tablename__ = "quiz_answers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    question_id: Mapped[str] = mapped_column(String(40), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # culture | voice
+    correct: Mapped[bool] = mapped_column(Boolean)
+    coins: Mapped[int] = mapped_column(Integer, default=0)
+    offline: Mapped[bool] = mapped_column(Boolean, default=False)
+    answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class PseudonymChange(Base):
+    """Historique des pseudonymes (changement par la personne ou réinitialisation par l'équipe)."""
+
+    __tablename__ = "pseudonym_changes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    old: Mapped[str] = mapped_column(String(32))
+    new: Mapped[str] = mapped_column(String(32))
+    by_staff: Mapped[bool] = mapped_column(Boolean, default=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 # --------------------------------------------------------------------------- Exports
 class CorpusExport(Base):
     __tablename__ = "corpus_exports"

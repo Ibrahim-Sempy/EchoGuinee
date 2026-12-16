@@ -127,6 +127,34 @@ CREATE TABLE prompts (
 	FOREIGN KEY(image_id) REFERENCES images (id)
 );
 
+CREATE TABLE pseudonym_changes (
+	id SERIAL NOT NULL, 
+	user_id UUID NOT NULL, 
+	"old" VARCHAR(32) NOT NULL, 
+	"new" VARCHAR(32) NOT NULL, 
+	by_staff BOOLEAN NOT NULL, 
+	changed_at TIMESTAMP WITH TIME ZONE NOT NULL, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_pseudonym_changes_user_id ON pseudonym_changes (user_id);
+CREATE TABLE quiz_answers (
+	id SERIAL NOT NULL, 
+	user_id UUID NOT NULL, 
+	question_id VARCHAR(40) NOT NULL, 
+	kind VARCHAR(10) NOT NULL, 
+	correct BOOLEAN NOT NULL, 
+	coins INTEGER NOT NULL, 
+	offline BOOLEAN NOT NULL, 
+	answered_at TIMESTAMP WITH TIME ZONE NOT NULL, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_quiz_answers_question_id ON quiz_answers (question_id);
+CREATE INDEX ix_quiz_answers_answered_at ON quiz_answers (answered_at);
+CREATE INDEX ix_quiz_answers_user_id ON quiz_answers (user_id);
 CREATE TABLE referrals (
 	referee_user_id UUID NOT NULL, 
 	referrer_user_id UUID NOT NULL, 
@@ -249,8 +277,8 @@ CREATE TABLE recordings (
 
 CREATE INDEX ix_recordings_speaker_id ON recordings (speaker_id);
 CREATE INDEX ix_recordings_consent_id ON recordings (consent_id);
-CREATE INDEX ix_recordings_status ON recordings (status);
 CREATE INDEX ix_recordings_language_id ON recordings (language_id);
+CREATE INDEX ix_recordings_status ON recordings (status);
 CREATE INDEX ix_recordings_contributor_user_id ON recordings (contributor_user_id);
 CREATE TABLE withdrawal_requests (
 	id SERIAL NOT NULL, 

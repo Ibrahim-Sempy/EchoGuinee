@@ -268,9 +268,41 @@ void main() {
     await waitFor(find.text('Enregistrée sur ton téléphone, envoi automatique dès que possible.'));
     await waitFor(find.text('1 en attente'));
     await shot('texte-hors-ligne');
+    // Quiz « Nos langues » hors connexion : questions gardées sur le téléphone, réponse envoyée plus tard
+    router.go('/quiz');
+    await waitFor(find.textContaining('Hors connexion : questions gardées'));
+    await tap(find.byKey(const ValueKey('quiz-option-0')));
+    await waitFor(find.byWidgetPredicate((w) => w.key is ValueKey && RegExp(r'^quiz-(win|miss)-').hasMatch('${(w.key as ValueKey).value}')));
+    await shot('quiz-hors-ligne');
+    expect(container.read(sessionProvider.notifier).pendingQuiz().length, 1);
     await container.read(sessionProvider.notifier).setApiBase(apiBase);
     await container.read(syncProvider).sync();
+    await home();
     await waitFor(find.text('Tout est envoyé'));
+    // Retour du réseau : la réponse du quiz jouée hors connexion est envoyée
+    await tester.runAsync(() => container.read(sessionProvider.notifier).flushQuiz());
+    expect(container.read(sessionProvider.notifier).pendingQuiz(), isEmpty);
+
+    // Pseudonyme personnalisé (Réglages), refusé s'il est invalide
+    router.push('/reglages');
+    await waitFor(find.text('Modifier'));
+    await tap(find.text('Modifier'));
+    await waitFor(find.byKey(const ValueKey('pseudo-field')));
+    final field = find.byKey(const ValueKey('pseudo-field'));
+    await tester.enterText(field, 'ab');
+    await tester.pump();
+    await tap(find.text('Enregistrer'));
+    await waitFor(find.textContaining('3 à 20 caractères, lettres'));
+    await tester.tap(field);
+    await tester.pump();
+    final suffix = DateTime.now().millisecondsSinceEpoch % 100000; // unique d'un essai à l'autre
+    await tester.enterText(field, 'Testeur Kéïta $suffix');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.widget<TextField>(field).controller!.text, 'Testeur Kéïta $suffix');
+    await tap(find.text('Enregistrer'));
+    await waitFor(find.text('Testeur_Keita_$suffix'));
+    await shot('pseudonyme');
+    expect(prefs.getString('eg.pseudonym'), 'Testeur_Keita_$suffix');
 
     // 10. Quiz : rien tant qu'aucune voix n'est validée
     await home();
@@ -280,7 +312,8 @@ void main() {
     expect(find.text('Écoute'), findsNothing, reason: 'pas d’onglet Écoute sans voix validée');
     await shot('quiz-nos-langues');
     await tap(find.byKey(const ValueKey('quiz-option-0')));
-    await waitFor(find.byWidgetPredicate((w) => w is Text && ((w.data ?? '').startsWith('Bravo') || (w.data ?? '').startsWith('Pas tout à fait'))));
+    await waitFor(find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('quiz-') &&
+        ('${(w.key as ValueKey).value}'.contains('-win-') || '${(w.key as ValueKey).value}'.contains('-miss-'))));
     await shot('quiz-nos-langues-reponse');
     expect(find.textContaining(' / 1'), findsOneWidget); // une réponse comptée, juste ou non
     await tap(find.text('Question suivante'));
@@ -311,7 +344,7 @@ void main() {
     final playedOk = find.byIcon(Icons.volume_up_rounded).evaluate().isNotEmpty;
     debugPrint('Lecture audio du quiz : ${playedOk ? 'OK' : 'refusée par le lecteur de cette machine'}');
     await tap(find.text(answer));
-    await waitFor(find.textContaining('Bravo !'));
+    await waitFor(find.byKey(const ValueKey('quiz-coins')));
     expect(find.text('Score : 1 / 1'), findsOneWidget);
     await shot('quiz-bravo');
 

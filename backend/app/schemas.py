@@ -227,6 +227,7 @@ class ExportIn(BaseModel):
     purpose: Use = "research"
     languages: list[str] | None = None
     include_audio: bool = True
+    include_review: bool = False  # ajouter les sons annotés non encore validés (statut « à revoir »)
 
 
 class RewardSummary(BaseModel):

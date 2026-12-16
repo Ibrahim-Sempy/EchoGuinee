@@ -219,3 +219,72 @@ def test_leaderboard_excludes_minors(client):
         db.commit()
     lb = client.get("/api/v1/leaderboard", headers=h).json()
     assert lb["me"] is None and code not in [r["pseudonym"] for r in lb["top"]] and lb["note"]
+
+
+def test_quiz_coins_streak_cap_and_offline(client):
+    from app.quiz_culture import QUESTIONS
+    from app.routers.community import QUIZ_DAILY_CAP
+
+    p = auth(client.post("/api/v1/auth/device", json={}).json()["token"])
+    pack = client.get("/api/v1/quiz/pack", headers=p).json()
+    assert len(pack["questions"]) == len(QUESTIONS) and pack["questions"][0]["answer"]
+    ans = lambda i, ok=True, off=False: client.post("/api/v1/quiz/answer", headers=p, json={
+        "question_id": f"culture-{i}", "choice": QUESTIONS[i]["a"] if ok else "faux", "offline": off}).json()
+    r1 = ans(0)
+    assert r1["correct"] and r1["coins"] == 2 and r1["streak"] == 1 and r1["wallet"] == 2
+    assert ans(0)["coins"] == 0  # même question : une seule récompense par jour
+    r3 = ans(1, off=True)
+    assert r3["streak"] == 3 and r3["bonus"] == 3 and r3["coins"] == 5  # 3 bonnes d'affilée : bonus
+    miss = ans(2, ok=False)
+    assert not miss["correct"] and miss["coins"] == 0 and miss["streak"] == 0
+    for i in range(3, len(QUESTIONS)):
+        ans(i)
+    me = client.get("/api/v1/quiz/me", headers=p).json()
+    assert me["earned_today"] <= QUIZ_DAILY_CAP and me["daily_left"] == QUIZ_DAILY_CAP - me["earned_today"]
+    assert me["earned_today"] == QUIZ_DAILY_CAP  # 16 questions dépassent le plafond
+    # Les pièces de quiz ne donnent aucun XP : pas d'effet sur le classement
+    assert client.get("/api/v1/me/progress", headers=p).json()["xp"] == 0
+    admin = _admin(client)
+    st = client.get("/api/v1/admin/quiz-stats", headers=admin).json()
+    assert st["answers"] >= 17 and st["offline_answers"] >= 1 and st["hardest"]
+
+
+def test_pseudonym_change_rules_and_admin_reset(client):
+    a = auth(client.post("/api/v1/auth/device", json={}).json()["token"])
+    b = auth(client.post("/api/v1/auth/device", json={}).json()["token"])
+    put = lambda h, v: client.put("/api/v1/auth/me/pseudonym", headers=h, json={"pseudonym": v})
+    r = put(a, "Fanta Kéïta")
+    assert r.status_code == 200 and r.json()["pseudonym"] == "Fanta_Keita"
+    assert put(b, "fanta_keita").status_code == 409  # unique, sans tenir compte de la casse
+    assert put(b, "ab").status_code == 422
+    assert put(b, "SuperAdmin").status_code == 422
+    assert put(b, "a<script>").status_code == 422
+    # Le code de parrainage suit le pseudonyme, quelle que soit la casse saisie
+    assert client.post("/api/v1/me/referral", headers=b, json={"code": "FANTA_KEITA"}).status_code == 200
+    put(a, "Fanta2"), put(a, "Fanta3")
+    assert put(a, "Fanta4").status_code == 429  # 3 changements par jour
+    admin = _admin(client)
+    assert put(admin, "Chef").status_code == 403
+    rows = client.get("/api/v1/admin/contributors?q=fanta3", headers=admin).json()
+    assert len(rows) == 1 and rows[0]["pseudonym_changes"] == 3
+    new = client.post(f"/api/v1/admin/users/{rows[0]['id']}/reset-pseudonym", headers=admin).json()["pseudonym"]
+    assert new.startswith("U") and client.get("/api/v1/auth/me", headers=a).json()["pseudonym"] == new
+
+
+def test_export_include_review_marks_a_revoir(client):
+    import csv
+    import io
+    import zipfile
+
+    admin = _admin(client)
+    h, c = _contributor(client, ["research"])
+    rid = str(uuid.uuid4())
+    client.post("/api/v1/recordings", data={"metadata": json.dumps({"id": rid, "language": "emk", "consent_id": c["id"]})},
+                files={"audio": ("a.wav", make_test_wav(3.0, freq=480), "audio/wav")}, headers=h)
+    client.post(f"/api/v1/recordings/{rid}/annotations", headers=admin, json={"transcription": "x", "translation_fr": "Il pleut."})
+    def statuts(include):
+        e = client.post("/api/v1/admin/exports", json={"purpose": "research", "include_review": include}, headers=admin).json()
+        z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/v1/admin/exports/{e['id']}/download", headers=admin).content))
+        return {r["phrase_fr"]: r["statut"] for r in csv.DictReader(io.StringIO(z.read("donnees.csv").decode("utf-8")))}
+    assert "Il pleut." not in statuts(False)
+    assert statuts(True)["Il pleut."] == "à revoir"

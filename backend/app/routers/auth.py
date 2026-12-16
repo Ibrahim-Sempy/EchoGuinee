@@ -1,15 +1,16 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import schemas
 from ..config import get_settings
 from ..db import get_db
-from ..models import User, UserRole
+from ..models import PseudonymChange, User, UserRole
 from ..security import current_user, issue_token, verify_password
-from ..services import new_pseudonym, user_out
+from ..services import check_pseudonym, new_pseudonym, user_out
 
 router = APIRouter(prefix="/auth", tags=["Authentification"])
 
@@ -39,4 +40,31 @@ def login(body: schemas.LoginIn, db: Session = Depends(get_db)):
 
 @router.get("/me", response_model=schemas.UserOut)
 def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return user_out(db, user)
+
+
+class PseudonymIn(BaseModel):
+    pseudonym: str = Field(min_length=1, max_length=40)
+
+
+PSEUDO_CHANGES_PER_DAY = 3
+
+
+@router.put("/me/pseudonym", response_model=schemas.UserOut,
+            summary="Changer mon pseudonyme (pas mon vrai nom : il apparaît dans le classement)")
+def change_pseudonym(body: PseudonymIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.username:
+        raise HTTPException(403, "Les comptes de l'équipe gardent leur pseudonyme technique.")
+    value = check_pseudonym(db, user.id, body.pseudonym)
+    if value == user.pseudonym:
+        return user_out(db, user)
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    recent = db.scalars(select(PseudonymChange).where(PseudonymChange.user_id == user.id,
+                                                      PseudonymChange.by_staff.is_(False),
+                                                      PseudonymChange.changed_at >= since)).all()
+    if len(recent) >= PSEUDO_CHANGES_PER_DAY:
+        raise HTTPException(429, "Tu as déjà changé de pseudonyme plusieurs fois aujourd'hui. Réessaie demain.")
+    db.add(PseudonymChange(user_id=user.id, old=user.pseudonym, new=value, by_staff=False))
+    user.pseudonym = value
+    db.commit()
     return user_out(db, user)

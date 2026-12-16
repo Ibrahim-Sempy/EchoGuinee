@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from .. import quiz_culture
 from ..db import get_db
-from ..models import Language, Prompt, Recording, Referral, RewardEvent, Speaker, TextContribution, User
+from ..models import Language, Prompt, QuizAnswer, Recording, Referral, RewardEvent, Speaker, TextContribution, User
 from ..security import current_user, require_roles
 from ..services import REFERRAL_COINS, REFERRAL_XP, level_for
 from ..storage import get_storage
@@ -108,22 +108,92 @@ def quiz_next(lang: str, kind: str = Query("auto", pattern=r"^(auto|voice|cultur
 
 
 class QuizAnswerIn(BaseModel):
-    question_id: str
-    choice: str
+    question_id: str = Field(max_length=40)
+    choice: str = Field(max_length=500)
+    offline: bool = False  # réponse donnée hors connexion, envoyée plus tard
 
 
-@router.post("/quiz/answer", summary="Vérifier une réponse de quiz (aucune récompense : ce n'est pas une donnée)")
-def quiz_answer(body: QuizAnswerIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    item = quiz_culture.by_id(body.question_id)
+# Pièces du quiz : elles encouragent, mais ne comptent pas dans le classement (seuls les XP de voix validées y comptent).
+QUIZ_COINS = 2  # par bonne réponse
+QUIZ_STREAK_EVERY, QUIZ_STREAK_BONUS = 3, 3  # +3 pièces toutes les 3 bonnes réponses d'affilée
+QUIZ_DAILY_CAP = 30  # pièces de quiz par jour au maximum (contre le « farming »)
+
+
+def _today_start() -> datetime:
+    n = datetime.now(timezone.utc)
+    return n.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _wallet(db: Session, user: User) -> int:
+    return int(db.scalar(select(func.coalesce(func.sum(RewardEvent.coins), 0)).where(
+        RewardEvent.user_id == user.id, RewardEvent.status == "confirmed")) or 0)
+
+
+def _check(db: Session, qid: str, choice: str) -> dict:
+    item = quiz_culture.by_id(qid)
     if item:
-        return {"correct": body.choice.strip() == item["a"], "answer": item["a"], "transcription": None,
-                "explanation": item["e"]}
-    rec = db.scalar(select(Recording).where(Recording.code == body.question_id))
+        return {"kind": "culture", "correct": choice.strip() == item["a"], "answer": item["a"],
+                "transcription": None, "explanation": item["e"]}
+    rec = db.scalar(select(Recording).where(Recording.code == qid))
     if not rec or rec.status != "validated" or not rec.current_annotation:
         raise HTTPException(404, "Question introuvable.")
     answer = (rec.current_annotation.translation_fr or "").strip()
-    return {"correct": body.choice.strip() == answer, "answer": answer,
+    return {"kind": "voice", "correct": choice.strip() == answer, "answer": answer,
             "transcription": rec.current_annotation.transcription, "explanation": None}
+
+
+@router.post("/quiz/answer", summary="Vérifier une réponse de quiz : pièces pour les bonnes réponses (plafonnées par jour)")
+def quiz_answer(body: QuizAnswerIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    res = _check(db, body.question_id, body.choice)
+    today = _today_start()
+    todays = db.scalars(select(QuizAnswer).where(QuizAnswer.user_id == user.id, QuizAnswer.answered_at >= today)
+                        .order_by(QuizAnswer.answered_at, QuizAnswer.id)).all()
+    earned_today = sum(a.coins for a in todays)
+    streak = 0
+    for a in reversed(todays):
+        if not a.correct:
+            break
+        streak += 1
+    coins = bonus = 0
+    if res["correct"]:
+        streak += 1
+        already = any(a.question_id == body.question_id and a.coins > 0 for a in todays)
+        if not already:
+            coins = QUIZ_COINS
+            if streak % QUIZ_STREAK_EVERY == 0:
+                bonus = QUIZ_STREAK_BONUS
+            coins = max(0, min(coins + bonus, QUIZ_DAILY_CAP - earned_today))
+            bonus = min(bonus, coins)
+    else:
+        streak = 0
+    db.add(QuizAnswer(user_id=user.id, question_id=body.question_id, kind=res.pop("kind"), correct=res["correct"],
+                      coins=coins, offline=body.offline))
+    if coins:
+        db.add(RewardEvent(user_id=user.id, recording_id=None, reason="quiz", status="confirmed",
+                           xp=0, coins=coins, settled_at=datetime.now(timezone.utc)))
+    db.commit()
+    reason = None
+    if res["correct"] and not coins:
+        reason = ("Plafond du jour atteint : reviens demain pour gagner d'autres pièces."
+                  if earned_today >= QUIZ_DAILY_CAP else "Question déjà récompensée aujourd'hui.")
+    return {**res, "coins": coins, "bonus": bonus, "streak": streak, "wallet": _wallet(db, user),
+            "daily_left": max(0, QUIZ_DAILY_CAP - earned_today - coins), "no_coins_reason": reason}
+
+
+@router.get("/quiz/pack", summary="Questions « Nos langues » avec réponses, pour jouer hors connexion")
+def quiz_pack(user: User = Depends(current_user)):
+    return {"version": len(quiz_culture.QUESTIONS), "coins_per_answer": QUIZ_COINS,
+            "streak_every": QUIZ_STREAK_EVERY, "streak_bonus": QUIZ_STREAK_BONUS, "daily_cap": QUIZ_DAILY_CAP,
+            "questions": [{"question_id": quiz_culture.question_id(i), "question": q["q"], "answer": q["a"],
+                           "distractors": q["d"], "explanation": q["e"]} for i, q in enumerate(quiz_culture.QUESTIONS)]}
+
+
+@router.get("/quiz/me", summary="Mon porte-monnaie et mes pièces de quiz du jour")
+def quiz_me(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    earned = int(db.scalar(select(func.coalesce(func.sum(QuizAnswer.coins), 0)).where(
+        QuizAnswer.user_id == user.id, QuizAnswer.answered_at >= _today_start())) or 0)
+    return {"wallet": _wallet(db, user), "earned_today": earned, "daily_left": max(0, QUIZ_DAILY_CAP - earned),
+            "daily_cap": QUIZ_DAILY_CAP}
 
 
 @router.get("/quiz/audio/{code}", response_class=Response, summary="Audio d'une question de quiz")
@@ -253,10 +323,10 @@ def my_referral(user: User = Depends(current_user), db: Session = Depends(get_db
 
 @router.post("/me/referral", summary="Saisir le code de mon parrain (une seule fois)")
 def set_referral(body: ReferralIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    code = body.code.strip().upper()
+    code = body.code.strip()
     if db.get(Referral, user.id):
         raise HTTPException(409, "Tu as déjà un parrain.")
-    sponsor = db.scalar(select(User).where(User.pseudonym == code))
+    sponsor = db.scalar(select(User).where(func.lower(User.pseudonym) == code.lower()))
     if sponsor is None or sponsor.username is not None or not sponsor.is_active:
         raise HTTPException(404, "Code de parrainage inconnu.")
     if sponsor.id == user.id:

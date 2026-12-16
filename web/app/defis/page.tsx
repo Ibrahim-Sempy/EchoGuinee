@@ -37,6 +37,21 @@ export default function Challenges() {
   const [code, setCode] = useState("");
   const [refMsg, setRefMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [pseudo, setPseudo] = useState("");
+  const [pseudoMsg, setPseudoMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const savePseudo = async () => {
+    try {
+      const t = await ensureDevice();
+      const u = await apiFetch<{ pseudonym: string }>("/auth/me/pseudonym", { method: "PUT", token: t, body: JSON.stringify({ pseudonym: pseudo }) });
+      setPseudoMsg({ ok: true, text: `Pseudonyme enregistré : ${u.pseudonym}` });
+      setPseudo("");
+      apiFetch<Referral>("/me/referral", { token: t }).then(setRef).catch(() => undefined);
+      apiFetch<Board>("/leaderboard", { token: t }).then(setBoard).catch(() => undefined);
+    } catch (e) {
+      setPseudoMsg({ ok: false, text: e instanceof Error ? e.message : "Erreur" });
+    }
+  };
 
   useEffect(() => {
     setLang(session.lang);
@@ -116,6 +131,15 @@ export default function Challenges() {
               <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: 3, margin: "6px 0", userSelect: "all" }}>{ref.code}</div>
               <p>Invite un proche : tu gagnes {ref.reward_xp} XP et {ref.reward_coins} EchoCoins quand sa première voix est validée.</p>
               <button className="btn primary block" onClick={invite}>{copied ? "Invitation copiée" : "Inviter un proche"}</button>
+            </section>
+            <section className="card stack">
+              <h2 style={{ fontSize: 18 }}>Mon pseudonyme (= mon code)</h2>
+              <p className="small muted">Il apparaît dans le classement. N’utilise pas ton vrai nom. 3 à 20 caractères : lettres, chiffres, _ ou -.</p>
+              <div className="row" style={{ gap: 8 }}>
+                <input value={pseudo} maxLength={20} onChange={(e) => setPseudo(e.target.value)} placeholder="Ex. Lion_de_Kankan" style={{ flex: 1 }} />
+                <button className="btn navy" onClick={savePseudo} disabled={pseudo.trim().length < 3}>Changer</button>
+              </div>
+              {pseudoMsg && <div className={pseudoMsg.ok ? "success" : "error"}>{pseudoMsg.text}</div>}
             </section>
             <div className="kpis" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
               <div className="kpi"><span>Invité(s)</span><b>{ref.invited}</b></div>

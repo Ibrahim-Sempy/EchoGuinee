@@ -10,10 +10,12 @@ Application **contributeur** avec les six modules :
 | **Jeux** | missions « Mon téléphone » (simulation, aucun achat) et « Au marché », rattachées à une intention | ✅ |
 | **Images** | 16 scènes à décrire à l'oral ou par écrit ; glisser du doigt, flèches ou vignettes ; bande d'images sur l'accueil (images gardées sur l'appareil) | ✅ |
 | **Textes** | mot, phrase, proverbe, expression, synonyme, autre écriture, traduction, description d'image | ✅ |
-| **Quiz** | « Nos langues » (questions de culture, toujours disponibles) + « Écoute » : une vraie voix validée (usage « éducation » accepté), dès qu'il en existe | connexion requise |
+| **Quiz** | « Nos langues » + « Écoute » (vraie voix validée, usage « éducation »). Bonne réponse : « Waouh ! » + pièces (série 🔥, plafond/jour) ; ratée : rire gentil. | « Nos langues » hors connexion (pièces créditées au retour du réseau) |
 | **Défis** | 3 onglets : Défis (ma langue, toutes les langues, régions ≥ 3 locuteurs, niveau, badges) · Classement (pseudonymes, adultes seulement) · Parrainage (mon code, code de mon parrain) | connexion requise |
 
 Navigation par onglets : Accueil · Quiz · **Enregistrer** (bouton central) · Défis · Envois.
+
+Pseudonyme modifiable (Accueil ✏️, Réglages, Défis → Parrainage) : il sert de code de parrainage. Hors connexion, l'accueil et les Défis montrent les dernières données reçues.
 Plus : fiche locuteur pseudonyme, consentement granulaire avec code de retrait (et retrait depuis les réglages),
 « Mes contributions ». L'espace équipe (annotation, validation, export) reste sur le web.
 

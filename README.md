@@ -75,11 +75,11 @@ Le schéma est créé par `backend/migrations/0001_initial.sql` (régénérer av
 3. Écouter « l'idée à dire » → appuyer sur le micro → parler → réécouter → Envoyer.
 4. **Jeux → Mon téléphone** : demander un pass Internet dans sa langue (intention `ACHAT_PASS_INTERNET`, simulation).
 5. Espace équipe (`/equipe/connexion`) : *annotateur* transcrit → *validateur* (autre personne) valide.
-6. *admin* → **Exports** : contrôle de conformité puis archive ZIP `donnees.csv` + `audios/*.wav`.
+6. *admin* → **Exports** : contrôle de conformité puis archive ZIP au schéma officiel : `donnees.csv` (`id_son, fichier, phrase_fr, debut_s, fin_s, locuteur, genre, âge, région, statut`) + `audios/*.wav` + `metadonnees.csv`.
 7. API partenaire : `POST /api/v1/admin/partner-keys` puis
    `GET /api/v1/partner/v1/intents/ACHAT_PASS_INTERNET/expressions?lang=fuf` avec l'en-tête `X-API-Key`.
 
 ## À faire avant livraison
-- Aligner `backend/app/export_schema.json` sur le **schéma CSV officiel** du hackathon.
+- Faire confirmer par les organisateurs les détails du schéma CSV (tirets des tranches d'âge, genre « X »).
 - Enregistrer les consignes audio dans les langues pilotes.
 - Voir `docs/04-plan-et-limites.md`.

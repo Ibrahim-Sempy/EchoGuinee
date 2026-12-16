@@ -10,6 +10,7 @@ type Exp = { id: string; created_at: string; purpose: string; record_count: numb
 
 function Exports({ s }: { s: StaffSession }) {
   const [purpose, setPurpose] = useState("research");
+  const [review, setReview] = useState(false);
   const [report, setReport] = useState<Report | null>(null);
   const [history, setHistory] = useState<Exp[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -22,13 +23,13 @@ function Exports({ s }: { s: StaffSession }) {
 
   const check = async () => {
     setMsg(null);
-    setReport(await apiFetch<Report>("/admin/exports/check", { method: "POST", token: s.token, body: JSON.stringify({ purpose }) }));
+    setReport(await apiFetch<Report>("/admin/exports/check", { method: "POST", token: s.token, body: JSON.stringify({ purpose, include_review: review }) }));
   };
 
   const generate = async () => {
     setBusy(true);
     try {
-      const r = await apiFetch<{ id: string; record_count: number }>("/admin/exports", { method: "POST", token: s.token, body: JSON.stringify({ purpose }) });
+      const r = await apiFetch<{ id: string; record_count: number }>("/admin/exports", { method: "POST", token: s.token, body: JSON.stringify({ purpose, include_review: review }) });
       setMsg({ ok: true, text: `Archive générée : ${r.record_count} enregistrement(s).` });
       loadHistory();
       download(r.id);
@@ -53,7 +54,7 @@ function Exports({ s }: { s: StaffSession }) {
   return (
     <>
       <h1>Exports du corpus</h1>
-      <p className="muted">Archive ZIP : <code>donnees.csv</code> + <code>audios/*.wav</code> (16 kHz, mono, 16 bits) + rapport de conformité. Seuls les enregistrements validés, au consentement actif couvrant l’usage choisi, sont inclus. Les preuves de consentement ne sont jamais exportées.</p>
+      <p className="muted">Archive ZIP au format officiel : <code>donnees.csv</code> (une ligne par son : <code>id_son, fichier, phrase_fr, debut_s, fin_s, locuteur, genre, âge, région, statut</code>) + <code>audios/*.wav</code> (16 kHz, mono, 16 bits) + <code>metadonnees.csv</code> (langue, transcription, durée, intention…) + rapport de conformité. Seuls les sons au consentement actif couvrant l’usage choisi sont inclus. Les preuves de consentement ne sont jamais exportées.</p>
       <section className="card stack" style={{ maxWidth: 760 }}>
         <label className="field">Usage de l’export
           <select value={purpose} onChange={(e) => { setPurpose(e.target.value); setReport(null); }}>
@@ -61,6 +62,10 @@ function Exports({ s }: { s: StaffSession }) {
             <option value="products">Services numériques (partenaires)</option>
             <option value="education">Éducation</option>
           </select>
+        </label>
+        <label className="row small" style={{ gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={review} onChange={(e) => { setReview(e.target.checked); setReport(null); }} />
+          Inclure aussi les sons annotés pas encore validés (statut « à revoir »). Sinon : statut « validé » uniquement.
         </label>
         <div className="row">
           <button className="btn navy" onClick={check}>1. Contrôler la conformité</button>

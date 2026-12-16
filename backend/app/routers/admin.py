@@ -2,13 +2,14 @@ import hashlib
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .. import schemas
 from ..db import get_db
 from ..export import build_export, write_zip
-from ..models import CorpusExport, Language, Recording, Referral, Speaker, TextContribution, User, UserRole
+from ..models import (CorpusExport, Language, PseudonymChange, QuizAnswer, Recording, Referral, RewardEvent, Speaker,
+                      TextContribution, User, UserRole)
 from ..security import hash_password, issue_token, require_roles
 from ..services import new_pseudonym, recording_out
 from ..storage import get_storage
@@ -100,12 +101,12 @@ def partner_key(body: schemas.PartnerKeyIn, user: User = Depends(admin_only), db
 # ------------------------------------------------------------------ Exports
 @router.post("/exports/check", summary="Contrôle de conformité (sans générer l'archive)")
 def export_check(body: schemas.ExportIn, user: User = Depends(admin_only), db: Session = Depends(get_db)):
-    return build_export(db, body.purpose, body.languages, load_audio=False).report
+    return build_export(db, body.purpose, body.languages, load_audio=False, include_review=body.include_review).report
 
 
 @router.post("/exports", summary="Générer l'archive WAV + CSV (refusée si non conforme)")
 def export_create(body: schemas.ExportIn, user: User = Depends(admin_only), db: Session = Depends(get_db)):
-    res = build_export(db, body.purpose, body.languages, load_audio=True)
+    res = build_export(db, body.purpose, body.languages, load_audio=True, include_review=body.include_review)
     if res.errors:
         raise HTTPException(409, {"message": "Export non conforme.", "report": res.report})
     blob = write_zip(res, body.purpose)
@@ -139,3 +140,70 @@ def export_download(export_id: uuid.UUID, user: User = Depends(admin_only), db: 
 @router.get("/speakers/count")
 def speakers_count(user: User = Depends(admin_only), db: Session = Depends(get_db)):
     return {"speakers": db.scalar(select(func.count()).select_from(Speaker))}
+
+
+# --------------------------------------------------------------------------- Contributeurs (modération)
+@router.get("/contributors", summary="Contributeurs (pseudonymes seulement) : points, pièces, voix, quiz")
+def contributors(q: str | None = None, limit: int = Query(100, le=500),
+                 user: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    stmt = select(User).where(User.username.is_(None)).order_by(User.created_at.desc()).limit(limit)
+    if q:
+        stmt = stmt.where(func.lower(User.pseudonym).contains(q.strip().lower()))
+    users = db.scalars(stmt).unique().all()
+    ids = [u.id for u in users]
+    def agg(col, *where):
+        return dict(db.execute(select(RewardEvent.user_id, func.coalesce(func.sum(col), 0))
+                               .where(RewardEvent.user_id.in_(ids), RewardEvent.status == "confirmed", *where)
+                               .group_by(RewardEvent.user_id)).all())
+    xp, coins = agg(RewardEvent.xp), agg(RewardEvent.coins)
+    rec = dict(db.execute(select(Recording.contributor_user_id, func.count()).where(
+        Recording.contributor_user_id.in_(ids), Recording.status != "withdrawn").group_by(Recording.contributor_user_id)).all())
+    val = dict(db.execute(select(Recording.contributor_user_id, func.count()).where(
+        Recording.contributor_user_id.in_(ids), Recording.status == "validated").group_by(Recording.contributor_user_id)).all())
+    quiz = dict(db.execute(select(QuizAnswer.user_id, func.count()).where(QuizAnswer.user_id.in_(ids))
+                           .group_by(QuizAnswer.user_id)).all())
+    changed = dict(db.execute(select(PseudonymChange.user_id, func.count()).where(PseudonymChange.user_id.in_(ids))
+                              .group_by(PseudonymChange.user_id)).all())
+    return [{"id": str(u.id), "pseudonym": u.pseudonym, "created_at": u.created_at, "is_minor": u.is_minor,
+             "is_active": u.is_active, "xp": int(xp.get(u.id, 0)), "coins": int(coins.get(u.id, 0)),
+             "recordings": rec.get(u.id, 0), "validated": val.get(u.id, 0), "quiz_answers": quiz.get(u.id, 0),
+             "pseudonym_changes": changed.get(u.id, 0)} for u in users]
+
+
+@router.post("/users/{user_id}/reset-pseudonym", summary="Remplacer un pseudonyme inapproprié par un pseudonyme aléatoire")
+def reset_pseudonym(user_id: uuid.UUID, user: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if not target or target.username:
+        raise HTTPException(404, "Contributeur introuvable.")
+    new = new_pseudonym("U", db, User, User.pseudonym)
+    db.add(PseudonymChange(user_id=target.id, old=target.pseudonym, new=new, by_staff=True))
+    target.pseudonym = new
+    db.commit()
+    return {"id": str(target.id), "pseudonym": new}
+
+
+# --------------------------------------------------------------------------- Quiz (statistiques)
+@router.get("/quiz-stats", summary="Quiz : réponses, réussite, pièces distribuées, questions les plus difficiles")
+def quiz_stats(user: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    from .. import quiz_culture
+    from .community import QUIZ_COINS, QUIZ_DAILY_CAP, QUIZ_STREAK_BONUS, QUIZ_STREAK_EVERY
+
+    rows = db.execute(select(QuizAnswer.question_id, QuizAnswer.kind, func.count(),
+                             func.sum(case((QuizAnswer.correct.is_(True), 1), else_=0)), func.sum(QuizAnswer.coins))
+                      .group_by(QuizAnswer.question_id, QuizAnswer.kind)).all()
+    total = sum(r[2] for r in rows)
+    correct = sum(int(r[3] or 0) for r in rows)
+    per_q = []
+    for qid, kind, n, ok, _ in rows:
+        item = quiz_culture.by_id(qid)
+        per_q.append({"question_id": qid, "kind": kind, "question": item["q"] if item else "Écoute d'une voix validée",
+                      "answers": n, "success_rate": round(100 * int(ok or 0) / n) if n else 0})
+    per_q.sort(key=lambda r: (r["success_rate"], -r["answers"]))
+    players = db.scalar(select(func.count(func.distinct(QuizAnswer.user_id)))) or 0
+    offline = db.scalar(select(func.count()).select_from(QuizAnswer).where(QuizAnswer.offline.is_(True))) or 0
+    return {"answers": total, "correct": correct, "success_rate": round(100 * correct / total) if total else 0,
+            "players": players, "offline_answers": offline,
+            "coins_given": int(sum(int(r[4] or 0) for r in rows)),
+            "rules": {"coins_per_answer": QUIZ_COINS, "streak_every": QUIZ_STREAK_EVERY,
+                      "streak_bonus": QUIZ_STREAK_BONUS, "daily_cap": QUIZ_DAILY_CAP},
+            "culture_questions": len(quiz_culture.QUESTIONS), "hardest": per_q[:10]}

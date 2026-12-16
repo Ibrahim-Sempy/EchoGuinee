@@ -30,11 +30,11 @@ def load_schema() -> dict:
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
-def _fmt(value) -> str:
+def _fmt(value, decimals: int = 3) -> str:
     if value is None:
         return ""
     if isinstance(value, float):
-        return f"{value:.3f}"
+        return f"{value:.{decimals}f}"
     if isinstance(value, dict):
         return json.dumps(value, ensure_ascii=False, sort_keys=True) if value else ""
     if isinstance(value, datetime):
@@ -65,6 +65,8 @@ def _value(source: str, rec: Recording, variant: LanguageVariant | None, audio_d
         "speaker.age_band": sp.age_band,
         "speaker.region": sp.region,
         "prompt.domain": rec.prompt.domain if rec.prompt else None,
+        # Phrase de référence en français lue par la personne (mode guidé uniquement : c'est bien ce qu'elle a dit).
+        "prompt.sentence_fr": rec.prompt.text_ref if rec.prompt and rec.prompt.kind == "sentence" else None,
         "consent.id": str(rec.consent_id),
     }
     if source not in table:
@@ -72,9 +74,19 @@ def _value(source: str, rec: Recording, variant: LanguageVariant | None, audio_d
     return table[source]
 
 
+def _cell(col: dict, rec: Recording, variant: LanguageVariant | None, audio_dir: str) -> str:
+    value = _value(col["source"], rec, variant, audio_dir)
+    if (value is None or (isinstance(value, str) and not value.strip())) and col.get("fallback"):
+        value = _value(col["fallback"], rec, variant, audio_dir)
+    if "map" in col and value is not None:
+        value = col["map"].get(str(value), value)
+    return _fmt(value, col.get("decimals", 3))
+
+
 @dataclass
 class ExportResult:
     rows: list[dict] = field(default_factory=list)
+    extra_rows: list[dict] = field(default_factory=list)
     included: list[Recording] = field(default_factory=list)
     excluded: list[dict] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
@@ -92,7 +104,9 @@ class ExportResult:
         }
 
 
-def build_export(db: Session, purpose: str, languages: list[str] | None = None, load_audio: bool = True) -> ExportResult:
+def build_export(db: Session, purpose: str, languages: list[str] | None = None, load_audio: bool = True,
+                 include_review: bool = False) -> ExportResult:
+    """Validés seulement par défaut ; include_review ajoute les sons annotés pas encore validés (statut « à revoir »)."""
     s = get_settings()
     schema = load_schema()
     audio_dir = schema["audio_dir"]
@@ -100,7 +114,8 @@ def build_export(db: Session, purpose: str, languages: list[str] | None = None, 
     storage = get_storage()
     res = ExportResult()
 
-    q = select(Recording).where(Recording.status == "validated").order_by(Recording.received_at)
+    statuses = ("validated", "annotated") if include_review else ("validated",)
+    q = select(Recording).where(Recording.status.in_(statuses)).order_by(Recording.received_at)
     if languages:
         q = q.join(Language, Recording.language_id == Language.id).where(Language.iso_code.in_(languages))
 
@@ -125,7 +140,7 @@ def build_export(db: Session, purpose: str, languages: list[str] | None = None, 
                     except AudioError as exc:
                         reasons.append(f"audio non conforme : {exc}")
         variant = db.get(LanguageVariant, rec.variant_id) if rec.variant_id else None
-        row = {c["name"]: _fmt(_value(c["source"], rec, variant, audio_dir)) for c in schema["columns"]}
+        row = {c["name"]: _cell(c, rec, variant, audio_dir) for c in schema["columns"]}
         missing = sorted(k for k in required if k in row and not row[k].strip())
         if missing:
             reasons.append("champs obligatoires vides : " + ", ".join(missing))
@@ -133,6 +148,7 @@ def build_export(db: Session, purpose: str, languages: list[str] | None = None, 
             res.excluded.append({"id_son": rec.code, "raisons": reasons})
             continue
         res.rows.append(row)
+        res.extra_rows.append({c["name"]: _cell(c, rec, variant, audio_dir) for c in schema.get("extra_columns", [])})
         res.included.append(rec)
         if load_audio and data is not None:
             res.audio[f"{audio_dir}/{rec.code}.wav"] = data
@@ -153,10 +169,24 @@ def write_zip(res: ExportResult, purpose: str) -> bytes:
     writer.writeheader()
     writer.writerows(res.rows)
 
+    extra_cols = [c["name"] for c in schema.get("extra_columns", [])]
+    extra_buf = io.StringIO()
+    if extra_cols:
+        w2 = csv.DictWriter(extra_buf, fieldnames=extra_cols, lineterminator="\n")
+        w2.writeheader()
+        w2.writerows(res.extra_rows)
+    review = sum(1 for r in res.rows if r.get("statut") == "à revoir")
+
     readme = (
         "# Corpus EchoGuinée\n\n"
         f"Usage autorisé : {purpose}\n"
-        f"Enregistrements : {len(res.rows)} (validés par un humain distinct du contributeur et de l'annotateur)\n"
+        f"Enregistrements : {len(res.rows)} dont {len(res.rows) - review} « validé » (vérifiés par un humain distinct "
+        f"du contributeur et de l'annotateur) et {review} « à revoir » (annotés, pas encore validés)\n"
+        "donnees.csv : une ligne par son, colonnes du schéma officiel (id_son, fichier, phrase_fr, debut_s, fin_s, "
+        "locuteur, genre, âge, région, statut).\n"
+        "debut_s / fin_s : début et fin de la parole dans le fichier, en secondes (les silences sont ignorés).\n"
+        "genre : F ou H (vide si non déclaré) ; âge : tranches 18–29, 30–49, 50+.\n"
+        "metadonnees.csv : informations complémentaires (langue, transcription, durée, intention…) reliées par id_son.\n"
         "Format audio : WAV PCM 16 bits, 16 kHz, mono, une phrase par fichier, 2 à 20 s.\n"
         "Un champ vide signifie « information non déclarée » : aucune valeur n'est inventée.\n"
         "Les preuves de consentement ne figurent pas dans cette archive ; id_consentement est une référence opaque.\n"
@@ -165,6 +195,8 @@ def write_zip(res: ExportResult, purpose: str) -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         z.writestr(schema["csv_filename"], csv_buf.getvalue().encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+        if extra_cols:
+            z.writestr(schema["extra_csv_filename"], extra_buf.getvalue().encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("README.md", readme, compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("rapport_conformite.json", json.dumps(res.report, ensure_ascii=False, indent=2),
                    compress_type=zipfile.ZIP_DEFLATED)

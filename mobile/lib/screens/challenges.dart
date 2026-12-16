@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 
 import '../data/api.dart';
 import '../data/session.dart';
+import '../ui/pseudonym.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -25,6 +26,8 @@ class _ChallengesScreenState extends ConsumerState<ChallengesScreen> {
   Map<String, dynamic>? board;
   Map<String, dynamic>? referral;
   String? error, refError, refOk;
+  bool offline = false;
+  DateTime? offlineAt;
   bool sending = false;
   final codeCtl = TextEditingController();
 
@@ -41,33 +44,40 @@ class _ChallengesScreenState extends ConsumerState<ChallengesScreen> {
   }
 
   Future<void> _load() async {
-    final s = ref.read(sessionProvider);
-    final api = s.api();
+    final n = ref.read(sessionProvider.notifier);
+    setState(() => error = null);
+    // En ligne : à jour ; hors connexion : dernières données gardées sur le téléphone.
+    var off = false;
     try {
-      final r = await api.get('/community/stats');
-      if (mounted) setState(() => c = (r as Map).cast<String, dynamic>());
-    } on ApiException catch (e) {
-      if (mounted) setState(() => error = 'Connexion nécessaire pour voir les défis. ${e.message}');
-    }
-    try {
-      await ref.read(sessionProvider.notifier).ensureDevice();
+      await n.ensureDevice();
     } on ApiException {
-      return; // hors connexion : le message d'erreur ci-dessus suffit
+      off = true;
     }
-    final api2 = ref.read(sessionProvider).api();
-    for (final (path, set) in [
-      ('/me/progress', (Map<String, dynamic> m) => prog = m),
-      ('/leaderboard', (Map<String, dynamic> m) => board = m),
-      ('/me/referral', (Map<String, dynamic> m) => referral = m),
+    for (final (path, key, set) in [
+      ('/community/stats', 'community', (Map<String, dynamic> m) => c = m),
+      if (!off || ref.read(sessionProvider).token != null) ...[
+        ('/me/progress', 'progress', (Map<String, dynamic> m) => prog = m),
+        ('/leaderboard', 'leaderboard', (Map<String, dynamic> m) => board = m),
+        ('/me/referral', 'referral', (Map<String, dynamic> m) => referral = m),
+      ],
     ]) {
       try {
-        final r = await api2.get(path);
-        if (mounted) setState(() => set((r as Map).cast<String, dynamic>()));
+        final (r, o) = await n.getOrCached(path, key);
+        off = off || o;
+        if (r != null && mounted) setState(() => set(r));
       } on ApiException {
         // section facultative (serveur plus ancien, par exemple)
       }
     }
+    if (!mounted) return;
+    final at = n.cachedAt('community');
+    setState(() {
+      offline = off;
+      if (off && c == null) error = 'Hors connexion : ouvre les Défis une fois avec du réseau pour les garder sur ton téléphone.';
+      offlineAt = at;
+    });
   }
+
 
   Future<void> _sendCode() async {
     final code = codeCtl.text.trim();
@@ -101,6 +111,10 @@ class _ChallengesScreenState extends ConsumerState<ChallengesScreen> {
           onRefresh: _load,
           child: ListView(padding: const EdgeInsets.all(20), children: [
             if (error != null) ...[Notice(error!, error: true), const SizedBox(height: 10)],
+            if (offline && c != null) ...[
+              Notice('Hors connexion : données du ${offlineAt == null ? '—' : '${offlineAt!.day.toString().padLeft(2, '0')}/${offlineAt!.month.toString().padLeft(2, '0')} à ${offlineAt!.hour}h${offlineAt!.minute.toString().padLeft(2, '0')}'}. Tire vers le bas pour actualiser.'),
+              const SizedBox(height: 10),
+            ],
             if (c == null && error == null) const Center(child: Padding(padding: EdgeInsets.all(30), child: CircularProgressIndicator())),
             ...children,
           ]),
@@ -214,6 +228,15 @@ class _ChallengesScreenState extends ConsumerState<ChallengesScreen> {
             },
             icon: const Icon(Icons.copy_rounded),
             label: const Text('Copier mon invitation'),
+          ),
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            onPressed: () async {
+              await showPseudonymSheet(context);
+              _load();
+            },
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            label: const Text('Personnaliser mon code (= mon pseudonyme)'),
           ),
         ]),
       ),

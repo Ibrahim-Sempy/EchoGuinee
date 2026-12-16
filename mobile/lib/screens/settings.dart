@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../data/sync.dart';
+import '../ui/pseudonym.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -122,7 +123,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const Divider(height: 36),
           Text('Mon identité sur EchoGuinée', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
-          Text('Pseudonyme : ${s.pseudonym ?? '— (pas encore créé)'}'),
+          const PseudonymTile(),
+          const SizedBox(height: 6),
           Text('Code locuteur : ${s.speakerCode ?? '—'}'),
           const Divider(height: 36),
           Text('Mon accord', style: Theme.of(context).textTheme.titleMedium),

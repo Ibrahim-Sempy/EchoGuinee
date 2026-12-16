@@ -12,6 +12,8 @@ const NAV: [string, IconName, string, string][] = [
   ["/equipe/valider", "check", "Validations", "validator"],
   ["/equipe/textes", "text", "Textes proposés", "validator"],
   ["/equipe/exports", "download", "Exports", "admin"],
+  ["/equipe/contributeurs", "users", "Contributeurs", "admin"],
+  ["/equipe/quiz", "trophy", "Quiz & pièces", "admin"],
   ["/equipe/langues", "globe", "Langues & consignes audio", "admin"],
   ["/equipe/consignes", "quiz", "Phrases à faire dire", "admin"],
   ["/equipe/acces", "lock", "Équipe & accès", "admin"],

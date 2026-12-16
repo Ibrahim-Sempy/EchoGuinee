@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../data/api.dart';
 import '../data/images.dart';
 import '../data/session.dart';
+import '../ui/pseudonym.dart';
 import '../ui/tabs.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -28,6 +29,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   Map<String, dynamic>? progress;
+  bool offline = false;
   List<Map<String, dynamic>> images = const [];
 
   @override
@@ -49,10 +51,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final s = ref.read(sessionProvider);
     if (s.token == null) return;
     try {
-      final r = await s.api().get('/me/progress');
-      if (mounted) setState(() => progress = (r as Map).cast<String, dynamic>());
+      // En ligne : à jour ; hors connexion : dernière progression connue.
+      final (r, off) = await ref.read(sessionProvider.notifier).getOrCached('/me/progress', 'progress');
+      if (mounted) {
+        setState(() {
+          progress = r;
+          offline = off;
+        });
+      }
+      if (!off) ref.read(sessionProvider.notifier).refreshPseudonym();
     } on ApiException {
-      // hors connexion : pas de carte de progression
+      // erreur serveur : pas de carte de progression
     }
   }
 
@@ -72,6 +81,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
+            if (s.pseudonym != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(children: [
+                  Expanded(
+                    child: Text('Salut, ${s.pseudonym} !',
+                        overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: navy)),
+                  ),
+                  IconButton(
+                    tooltip: 'Modifier mon pseudonyme',
+                    onPressed: () => showPseudonymSheet(context),
+                    icon: const Icon(Icons.edit_outlined, color: orange),
+                  ),
+                ]),
+              ),
+            if (offline)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 10),
+                child: Notice('Hors connexion : tu peux enregistrer, écrire et jouer au quiz « Nos langues ». Tout part dès le retour du réseau.'),
+              ),
             Card(
               child: ListTile(
                 leading: const Icon(Icons.translate, color: navy),

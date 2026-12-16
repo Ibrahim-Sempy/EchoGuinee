@@ -120,10 +120,17 @@ def test_full_mvp_flow(client):
     assert exp.status_code == 200, exp.text
     z = client.get(f"/api/v1/admin/exports/{exp.json()['id']}/download", headers=auth(admin))
     zf = zipfile.ZipFile(io.BytesIO(z.content))
-    rows = list(csv.DictReader(io.StringIO(zf.read("donnees.csv").decode("utf-8"))))
-    row = next(r for r in rows if r["transcription_locale"].startswith("Mi yidi"))
-    assert row["langue"] == "fuf" and row["intention"] == "ACHAT_PASS_INTERNET"
-    assert row["genre"] == "F" and row["region"] == "Labé"
+    reader = csv.DictReader(io.StringIO(zf.read("donnees.csv").decode("utf-8")))
+    # Schéma officiel : exactement ces colonnes, dans cet ordre
+    assert reader.fieldnames == ["id_son", "fichier", "phrase_fr", "debut_s", "fin_s", "locuteur", "genre", "âge",
+                                 "région", "statut"]
+    rows = list(reader)
+    meta = {m["id_son"]: m for m in csv.DictReader(io.StringIO(zf.read("metadonnees.csv").decode("utf-8")))}
+    row = next(r for r in rows if meta[r["id_son"]]["transcription_locale"].startswith("Mi yidi"))
+    assert meta[row["id_son"]]["langue"] == "fuf" and meta[row["id_son"]]["intention"] == "ACHAT_PASS_INTERNET"
+    assert row["genre"] == "F" and row["région"] == "Labé" and row["âge"] == "30–49" and row["statut"] == "validé"
+    assert row["fichier"] == f"audios/{row['id_son']}.wav" and row["phrase_fr"]
+    assert len(row["debut_s"].split(".")[1]) == 2 and float(row["debut_s"]) < float(row["fin_s"])
     assert zf.read(row["fichier"]) == wav
     assert not any("consent" in n and n.endswith(".pdf") for n in zf.namelist())
 
