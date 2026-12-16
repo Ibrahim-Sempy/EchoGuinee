@@ -103,6 +103,9 @@ html, body { overflow-x: clip; } /* « clip » et non « hidden » : hidden cass
 .prompt { background: var(--gray); border-radius: var(--radius); padding: 22px 18px; text-align: center; font-size: 22px; font-weight: 700; }
 .prompt small { display: block; font-size: 14px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
 .hint { display: flex; align-items: center; gap: 12px; background: var(--gray); padding: 14px; border-radius: var(--radius); }
+/* Gros bouton « écouter » : rond orange avec un haut-parleur, le même repère partout */
+.iconbtn.say { width: 56px; height: 56px; flex: none; background: var(--orange); color: var(--white); }
+.iconbtn.say[data-on] { background: var(--navy); }
 .mic { width: 112px; height: 112px; border-radius: 50%; border: 0; background: var(--orange); color: var(--white); display: grid; place-items: center; margin: 8px auto; cursor: pointer; box-shadow: 0 0 0 10px var(--orange-soft); transition: transform .1s; }
 .mic:active { transform: scale(.97); }
 .mic.recording { background: var(--navy); box-shadow: 0 0 0 10px #e3e8f0; }
@@ -139,6 +142,14 @@ html, body { overflow-x: clip; } /* « clip » et non « hidden » : hidden cass
 .list { display: grid; }
 .list > .item { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .list > .item:last-child { border-bottom: 0; }
+/* Mes voix : ▶ écouter, 🔁 refaire, 🗑 supprimer — gros boutons, peu de texte */
+.voice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.voice:last-child { border-bottom: 0; }
+.voice-play { width: 60px; height: 60px; flex: none; border: 0; border-radius: 50%; background: var(--navy); color: var(--white); display: grid; place-items: center; cursor: pointer; }
+.voice-play[data-on] { background: var(--orange); }
+.voice-actions { display: flex; gap: 8px; width: 100%; }
+.voice-actions > * { flex: 1; }
+.btn.redo { color: var(--orange-dark); border-color: var(--orange); }
 
 .netstate { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 

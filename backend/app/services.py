@@ -130,6 +130,7 @@ def recording_out(r: Recording, duplicate: bool = False) -> schemas.RecordingOut
         duration_s=r.duration_s,
         speech_start_s=r.speech_start_s,
         speech_end_s=r.speech_end_s,
+        prompt_id=prompt.id if prompt else None,
         prompt_text=prompt.text_ref if prompt else None,
         intent=(prompt.intent.code if prompt and prompt.intent else None),
         quality=r.quality or {},

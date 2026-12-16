@@ -5,8 +5,12 @@ import 'package:go_router/go_router.dart';
 
 import '../data/api.dart';
 import '../data/session.dart';
+import '../ui/say.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+
+const welcomeGuideFr = 'Bienvenue sur EchoGuinée. Nos langues, nos voix, notre avenir. '
+    'Touche le nom de ta langue, puis appuie sur le bouton orange en bas.';
 
 class WelcomeScreen extends ConsumerStatefulWidget {
   const WelcomeScreen({super.key});
@@ -64,9 +68,11 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
             const SizedBox(height: 6),
             const Text('Nos langues. Nos voix. Notre avenir.', style: TextStyle(color: orange, fontWeight: FontWeight.w700)),
             const SizedBox(height: 26),
-            Text('Choisis ta langue', style: Theme.of(context).textTheme.headlineSmall),
-            const SizedBox(height: 6),
-            const Text('Tu vas prêter ta voix pour que nos langues existent dans le numérique.', style: TextStyle(color: muted)),
+            Row(children: [
+              const SayButton(k: 'welcome', french: welcomeGuideFr, size: 60),
+              const SizedBox(width: 14),
+              Expanded(child: Text('Choisis ta langue', style: Theme.of(context).textTheme.headlineSmall)),
+            ]),
             const SizedBox(height: 18),
             if (loading && languages.isEmpty) const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
             if (error != null) ...[
@@ -90,6 +96,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
             ],
             const SizedBox(height: 22),
             FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(62), textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
               onPressed: selected == null
                   ? null
                   : () async {
@@ -120,7 +127,7 @@ class _LangTile extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(14),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
             decoration: BoxDecoration(
               color: selected ? navy : Colors.white,
               borderRadius: BorderRadius.circular(14),
@@ -129,11 +136,11 @@ class _LangTile extends StatelessWidget {
             child: Row(children: [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(name, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: selected ? Colors.white : navy)),
+                  Text(name, style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: selected ? Colors.white : navy)),
                   Text(sub, style: TextStyle(color: selected ? Colors.white70 : muted)),
                 ]),
               ),
-              Icon(selected ? Icons.radio_button_checked : Icons.radio_button_off, color: selected ? orange : muted),
+              Icon(selected ? Icons.check_circle_rounded : Icons.radio_button_off, color: selected ? orange : muted, size: 32),
             ]),
           ),
         ),

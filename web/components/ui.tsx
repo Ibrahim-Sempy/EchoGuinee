@@ -89,39 +89,66 @@ export function SyncBoot() {
 
 /**
  * Consigne audio préenregistrée dans la langue choisie (servie par l'API).
- * Si elle n'existe pas encore, on le dit honnêtement : pas de synthèse vocale inventée.
+ * Si elle n'existe pas encore : lecture à voix haute du texte français par le navigateur (si [french] est fourni),
+ * en le disant ; sinon on le dit honnêtement, sans rien inventer.
  */
-export function AudioHint({ k, label }: { k: string; label: string }) {
-  const [state, setState] = useState<"idle" | "playing" | "missing">("idle");
+export function AudioHint({ k, label, french }: { k: string; label: string; french?: string }) {
+  const [state, setState] = useState<"idle" | "playing" | "fr" | "missing">("idle");
+  const [readFr, setReadFr] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => {
+    audio.current?.pause();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, []);
+  const speakFr = () => {
+    if (!french || typeof window === "undefined" || !("speechSynthesis" in window)) return setState("missing");
+    const u = new SpeechSynthesisUtterance(french);
+    u.lang = "fr-FR";
+    u.rate = 0.9;
+    u.onend = () => setState("idle");
+    u.onerror = () => setState("missing");
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+    setReadFr(true);
+    setState("fr");
+  };
   const play = async () => {
-    const lang = session.lang;
-    if (!lang) return setState("missing");
+    if (state === "fr") {
+      window.speechSynthesis.cancel();
+      return setState("idle");
+    }
     if (audio.current) {
       audio.current.pause();
       audio.current = null;
       return setState("idle");
     }
+    const lang = session.lang;
+    if (!lang) return speakFr();
     const a = new Audio(`${API}/instructions/${encodeURIComponent(k)}?lang=${encodeURIComponent(lang)}`);
+    // Pas de consigne enregistrée : onerror et le rejet de play() arrivent tous les deux → une seule lecture en français.
+    const fallback = () => {
+      if (audio.current !== a) return;
+      audio.current = null;
+      speakFr();
+    };
     a.onended = () => {
       audio.current = null;
       setState("idle");
     };
-    a.onerror = () => {
-      audio.current = null;
-      setState("missing");
-    };
+    a.onerror = fallback;
     audio.current = a;
     setState("playing");
-    a.play().catch(() => setState("missing"));
+    a.play().catch(fallback);
   };
+  const on = state === "playing" || state === "fr";
   return (
-    <button className="hint" style={{ border: 0, width: "100%", cursor: "pointer", textAlign: "left" }} onClick={play}>
-      <span className="iconbtn" style={{ width: 44, height: 44, background: "white" }}>
-        <Icon name={state === "playing" ? "pause" : "speaker"} />
+    <button className="hint" style={{ border: 0, width: "100%", cursor: "pointer", textAlign: "left" }} onClick={play} aria-label={on ? "Arrêter la lecture" : label}>
+      <span className="iconbtn say" data-on={on ? "1" : undefined}>
+        <Icon name={on ? "stop" : "speaker"} size={28} />
       </span>
       <span>
         <strong>{label}</strong>
+        {readFr && state !== "missing" && <span className="small muted" style={{ display: "block" }}>Lu en français : la consigne n’est pas encore enregistrée dans ta langue.</span>}
         {state === "missing" && <span className="small muted" style={{ display: "block" }}>Consigne audio pas encore enregistrée dans cette langue.</span>}
       </span>
     </button>

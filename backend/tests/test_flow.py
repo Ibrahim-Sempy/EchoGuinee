@@ -169,3 +169,40 @@ def test_consent_scope_filters_export(client):
     rep = client.post("/api/v1/admin/exports/check", json={"purpose": "research"}, headers=auth(admin)).json()
     codes = [e["id_son"] for e in rep["excluded_details"]]
     assert "E" + rid.hex[:10].upper() in codes
+
+
+def test_contributor_listens_redoes_and_deletes_own_recordings(client):
+    """Onglet « Moi » : réécouter, refaire (remplacement) et supprimer ses propres voix."""
+    tok, consent = _contributor(client)
+    other, other_consent = _contributor(client)
+    prompt = client.get("/api/v1/prompts").json()[0]
+    first = _upload(client, tok, consent["id"], make_test_wav(3.0, freq=311), prompt_id=prompt["id"]).json()
+    assert first["prompt_id"] == prompt["id"]
+    assert client.get(f"/api/v1/recordings/{first['id']}/audio", headers=auth(tok)).status_code == 200
+    # Personne d'autre ne peut l'écouter, la remplacer ni la supprimer
+    assert client.get(f"/api/v1/recordings/{first['id']}/audio", headers=auth(other)).status_code == 403
+    meta = {"id": str(uuid.uuid4()), "language": "fuf", "consent_id": other_consent["id"], "replaces": first["id"]}
+    r = client.post("/api/v1/recordings", data={"metadata": json.dumps(meta)},
+                    files={"audio": ("a.wav", make_test_wav(3.0, freq=333), "audio/wav")}, headers=auth(other))
+    assert r.status_code == 403
+    assert client.delete(f"/api/v1/me/recordings/{first['id']}", headers=auth(other)).status_code == 404
+
+    # Refaire : la nouvelle version remplace l'ancienne, effacée du serveur
+    meta = {"id": str(uuid.uuid4()), "language": "fuf", "consent_id": consent["id"], "prompt_id": prompt["id"],
+            "replaces": first["id"]}
+    r = client.post("/api/v1/recordings", data={"metadata": json.dumps(meta)},
+                    files={"audio": ("a.wav", make_test_wav(3.0, freq=322), "audio/wav")}, headers=auth(tok))
+    assert r.status_code == 201, r.text
+    second = r.json()
+    mine = client.get("/api/v1/me/recordings", headers=auth(tok)).json()
+    assert [m["id"] for m in mine] == [second["id"]]
+    assert client.get(f"/api/v1/recordings/{first['id']}/audio", headers=auth(tok)).status_code == 404
+    assert client.get("/api/v1/me/rewards", headers=auth(tok)).json()["xp_pending"] > 0  # seule la nouvelle compte
+
+    # Supprimer
+    r = client.delete(f"/api/v1/me/recordings/{second['id']}", headers=auth(tok))
+    assert r.status_code == 200 and r.json()["deleted"] is True
+    assert client.get("/api/v1/me/recordings", headers=auth(tok)).json() == []
+    assert client.get(f"/api/v1/recordings/{second['id']}/audio", headers=auth(tok)).status_code == 404
+    assert client.get("/api/v1/me/rewards", headers=auth(tok)).json()["xp_pending"] == 0
+    assert client.delete(f"/api/v1/me/recordings/{second['id']}", headers=auth(tok)).status_code == 404

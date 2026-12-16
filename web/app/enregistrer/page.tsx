@@ -22,6 +22,8 @@ function Recorder() {
   const params = useSearchParams();
   const mode = (params.get("mode") || "guided") as Mode;
   const promptParam = params.get("prompt");
+  // « Refaire » depuis Mes contributions : la nouvelle voix remplacera l'ancienne (une seule fois).
+  const replacing = useRef<string | null>(params.get("replace"));
 
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [idx, setIdx] = useState(0);
@@ -200,6 +202,8 @@ function Recorder() {
     const item = await outbox.get(draftId);
     if (!item) return setError("Brouillon introuvable sur l'appareil.");
     (item.meta as RecordingMeta).transcription = transcription.trim() || null;
+    if (replacing.current) (item.meta as RecordingMeta).replaces = replacing.current;
+    replacing.current = null;
     item.status = "pending";
     await outbox.put(item);
     setPhase("saved");
@@ -242,7 +246,7 @@ function Recorder() {
 
         {(phase === "idle" || phase === "recording" || phase === "processing") && (
           <>
-            <AudioHint k={`prompt-${prompt?.id ?? "free"}`} label={`Écoute la consigne, puis parle en ${langName}.`} />
+            <AudioHint key={`hint-${prompt?.id ?? "free"}`} k={`prompt-${prompt?.id ?? "free"}`} label={`Écoute la consigne, puis parle en ${langName}.`} french={prompt ? `Dis dans ta langue, avec tes mots : ${prompt.text_ref}` : "Dis une phrase de ton choix dans ta langue. Une seule phrase, sans nom ni information personnelle."} />
             {prompt?.image && (
               <img src={prompt.image.url} alt={prompt.image.alt_fr} style={{ width: "100%", borderRadius: 14, border: "1px solid var(--line)" }} />
             )}

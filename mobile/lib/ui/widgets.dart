@@ -27,7 +27,7 @@ class SyncChip extends ConsumerWidget {
       button: true,
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
-        onTap: () => context.go('/contributions'),
+        onTap: () => context.go('/moi'),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), border: Border.all(color: color.withValues(alpha: .5))),

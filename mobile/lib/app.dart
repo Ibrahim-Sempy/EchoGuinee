@@ -5,10 +5,10 @@ import 'package:go_router/go_router.dart';
 import 'data/session.dart';
 import 'screens/challenges.dart';
 import 'screens/consent.dart';
-import 'screens/contributions.dart';
 import 'screens/games.dart';
 import 'screens/home.dart';
 import 'screens/images.dart';
+import 'screens/me.dart';
 import 'screens/profile.dart';
 import 'screens/quiz.dart';
 import 'screens/record.dart';
@@ -31,9 +31,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/accueil', pageBuilder: (_, _) => const NoTransitionPage(child: HomeScreen())),
           GoRoute(path: '/quiz', pageBuilder: (_, _) => const NoTransitionPage(child: QuizScreen())),
           GoRoute(path: '/defis', pageBuilder: (_, _) => const NoTransitionPage(child: ChallengesScreen())),
-          GoRoute(path: '/contributions', pageBuilder: (_, _) => const NoTransitionPage(child: ContributionsScreen())),
+          GoRoute(path: '/moi', pageBuilder: (_, _) => const NoTransitionPage(child: MeScreen())),
         ],
       ),
+      // Ancienne adresse de « Mes contributions » : tout est maintenant dans l'onglet « Moi ».
+      GoRoute(path: '/contributions', redirect: (_, _) => '/moi'),
       GoRoute(path: '/profil', builder: (_, st) => ProfileScreen(next: st.uri.queryParameters['next'])),
       GoRoute(path: '/consentement', builder: (_, st) => ConsentScreen(next: st.uri.queryParameters['next'])),
       GoRoute(
@@ -44,6 +46,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             key: ValueKey(st.uri.toString()),
             mode: const ['free', 'game', 'image'].contains(m) ? m! : 'guided',
             promptId: int.tryParse(st.uri.queryParameters['prompt'] ?? ''),
+            replaces: st.uri.queryParameters['replace'],
           );
         },
       ),

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../data/api.dart';
 import '../data/session.dart';
+import '../ui/say.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -81,8 +82,24 @@ class _ConsentScreenState extends ConsumerState<ConsentScreen> {
           if (doc == null && error == null) const Center(child: CircularProgressIndicator()),
           if (doc == null && error != null) OutlinedButton(onPressed: _load, child: const Text('Réessayer')),
           if (doc != null) ...[
-            Text(doc!['title'] as String, style: Theme.of(context).textTheme.titleMedium),
-            Text('Version ${doc!['version']}', style: const TextStyle(color: muted, fontSize: 13)),
+            Row(children: [
+              // Tout le texte de l'accord, lu à voix haute : on ne demande pas d'accepter ce qu'on ne peut pas lire.
+              SayButton(
+                k: 'consent',
+                french: '${doc!['title']}. ${doc!['body']} '
+                    'Pour accepter, coche : je participe volontairement, et : j’ai 18 ans ou plus. '
+                    'Puis choisis à quoi ta voix peut servir, et appuie sur Accepter. Tu peux retirer ton accord quand tu veux.',
+                size: 60,
+                label: 'Écouter',
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(doc!['title'] as String, style: Theme.of(context).textTheme.titleMedium),
+                  Text('Version ${doc!['version']}', style: const TextStyle(color: muted, fontSize: 13)),
+                ]),
+              ),
+            ]),
             const SizedBox(height: 10),
             Card(
               child: Padding(padding: const EdgeInsets.all(14), child: Text(doc!['body'] as String)),
@@ -123,8 +140,18 @@ class _ConsentScreenState extends ConsumerState<ConsentScreen> {
           const SizedBox(height: 10),
           Text('Merci ! Garde ce code secret.', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 8),
-          const Text('Il te permet de retirer ton accord et de faire supprimer tes enregistrements. Il ne sera plus affiché.',
+          const Text('Il te permet de retirer ton accord. Il ne sera plus affiché : fais-le noter par un proche ou prends une photo de l’écran.',
               textAlign: TextAlign.center, style: TextStyle(color: muted)),
+          const SizedBox(height: 10),
+          // Le code épelé à voix haute, pour qui ne lit pas.
+          Center(
+            child: SayButton(
+              k: 'consent-code',
+              french: 'Ton code secret est : ${withdrawalCode!.split('').where((c) => c.trim().isNotEmpty && c != '-').join(', ')}.',
+              size: 60,
+              label: 'Écouter le code',
+            ),
+          ),
           const SizedBox(height: 18),
           Card(
             child: Padding(

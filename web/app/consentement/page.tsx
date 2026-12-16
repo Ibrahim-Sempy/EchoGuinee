@@ -77,7 +77,7 @@ function Consent() {
           <div style={{ color: "var(--orange)" }}><Icon name="shield" size={56} /></div>
           <h1 style={{ fontSize: 24 }}>{doc?.title || "Ton consentement"}</h1>
         </div>
-        <AudioHint k="consent" label="Écouter les conditions" />
+        <AudioHint k="consent" label="Écouter les conditions" french={doc ? `${doc.title}. ${doc.body} Pour accepter, coche : je participe volontairement, et : j’ai 18 ans ou plus. Puis choisis à quoi ta voix peut servir, et appuie sur Accepter.` : undefined} />
         {doc && (
           <details className="card" open>
             <summary style={{ fontWeight: 700, cursor: "pointer" }}>Lire les conditions (version {doc.version})</summary>

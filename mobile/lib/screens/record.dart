@@ -17,20 +17,28 @@ import 'package:uuid/uuid.dart';
 
 import '../data/captions.dart';
 import '../data/db.dart';
+import '../data/guide.dart';
 import '../data/images.dart';
 import '../data/recorder.dart';
 import '../data/session.dart';
 import '../data/sync.dart';
 import '../data/wav.dart';
+import '../ui/say.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
 enum Phase { idle, recording, processing, review, saved }
 
+const recordGuideFr = 'Écoute d’abord la phrase avec le bouton haut-parleur orange. '
+    'Puis appuie sur le gros micro, dis-la dans ta langue, avec tes mots, et appuie encore pour arrêter. '
+    'Ensuite, réécoute-toi et appuie sur Envoyer.';
+const freeGuideFr = 'Dis une phrase de ton choix dans ta langue. Une seule phrase, sans nom ni information personnelle.';
+
 class RecordScreen extends ConsumerStatefulWidget {
-  const RecordScreen({super.key, this.mode = 'guided', this.promptId});
+  const RecordScreen({super.key, this.mode = 'guided', this.promptId, this.replaces});
   final String mode; // guided | free | game | image
   final int? promptId; // consigne précise (mission de jeu, image choisie)
+  final String? replaces; // « Refaire » depuis l'onglet Moi : identifiant de la voix à remplacer
 
   @override
   ConsumerState<RecordScreen> createState() => _RecordScreenState();
@@ -56,6 +64,7 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
   final player = AudioPlayer();
   bool playing = false;
   int retries = 0; // essais sans voix d'affilée
+  late String? replacing = widget.replaces; // seulement pour le premier envoi
   // Sous-titres en direct (français par défaut) : affichage seulement, jamais envoyés sans action.
   Captioner? captions;
   bool capOn = false, capSupported = true, capRunning = false;
@@ -89,7 +98,8 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
 
   void _checkPrerequisites() {
     final s = ref.read(sessionProvider);
-    final here = '/enregistrer?mode=${widget.mode}${widget.promptId != null ? '&prompt=${widget.promptId}' : ''}';
+    final here = '/enregistrer?mode=${widget.mode}${widget.promptId != null ? '&prompt=${widget.promptId}' : ''}'
+        '${widget.replaces != null ? '&replace=${widget.replaces}' : ''}';
     final consent = '/consentement?next=${Uri.encodeComponent(here)}';
     if (s.lang == null) return context.go('/');
     if (!s.hasProfile) return context.go('/profil?next=${Uri.encodeComponent(consent)}');
@@ -98,7 +108,10 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
     setState(() => prompts = _filter(n.cached('prompts.$kind')));
     if (guided) {
       n.prefetchCatalog().then((_) {
-        if (mounted) setState(() => prompts = _filter(n.cached('prompts.$kind')));
+        if (!mounted) return;
+        setState(() => prompts = _filter(n.cached('prompts.$kind')));
+        // Les phrases dites à voix haute dans la langue, gardées pour le hors-ligne.
+        ref.read(voiceGuideProvider).prefetch([for (final x in prompts.take(40)) 'prompt-${x['id']}']);
       });
     }
   }
@@ -115,6 +128,7 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
   }
 
   Future<void> _start() async {
+    await ref.read(voiceGuideProvider).stop(); // le micro ne doit pas enregistrer la consigne
     setState(() => error = null);
     final dir = Directory(p.join((await getApplicationDocumentsDirectory()).path, 'echoguinee_audio'));
     await dir.create(recursive: true);
@@ -250,6 +264,7 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
         'prompt_id': pr?['id'],
         'context': {'intent': pr?['intent'], 'domain': pr?['domain'], 'client': 'mobile'},
         'client_created_at': DateTime.now().toUtc().toIso8601String(),
+        if (replacing != null) 'replaces': replacing,
       };
       // Sauvegarde immédiate sur l'appareil (brouillon).
       await ref.read(dbProvider).upsert(OutboxItemsCompanion.insert(
@@ -295,6 +310,7 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
     await player.stop();
     await db.patch(item.id, OutboxItemsCompanion(status: const Value('pending'), metaJson: Value(jsonEncode(meta))));
     setState(() {
+      replacing = null;
       phase = Phase.saved;
       sendState = null;
       playing = false;
@@ -341,7 +357,10 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(const {'guided': 'Enregistrement', 'game': 'Mission', 'image': 'Décris l’image'}[widget.mode] ?? 'Parler librement'),
-        actions: const [Padding(padding: EdgeInsets.only(right: 12), child: SyncChip())],
+        actions: const [
+          SyncChip(),
+          Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: SayButton(k: 'record', french: recordGuideFr, size: 40)),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
@@ -368,19 +387,47 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
       if (pr != null)
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(
-                widget.mode == 'game' ? 'Mission : dis-le dans ta langue' : widget.mode == 'image' ? 'Consigne' : 'Idée à dire dans ta langue, avec tes mots',
-                style: const TextStyle(color: muted, fontSize: 13, fontWeight: FontWeight.w600),
+            padding: const EdgeInsets.all(14),
+            child: Row(children: [
+              // La phrase à dire, à voix haute : indispensable pour qui ne lit pas.
+              SayButton(
+                key: ValueKey('sayp-${pr['id']}'),
+                k: 'prompt-${pr['id']}',
+                french: widget.mode == 'image' ? '${pr['text_ref']}' : 'Dis dans ta langue, avec tes mots : ${pr['text_ref']}',
+                size: 64,
               ),
-              const SizedBox(height: 6),
-              Text(widget.mode == 'image' ? '${pr['text_ref']}' : '« ${pr['text_ref']} »',
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: navy)),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(
+                    widget.mode == 'game' ? 'Mission : dis-le dans ta langue' : widget.mode == 'image' ? 'Consigne' : 'Dis-le dans ta langue',
+                    style: const TextStyle(color: muted, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(widget.mode == 'image' ? '${pr['text_ref']}' : '« ${pr['text_ref']} »',
+                      style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
+                ]),
+              ),
             ]),
           ),
         ),
-      if (!guided) Notice('Dis une phrase de ton choix en ${s.langName ?? s.lang}. Une seule phrase, sans nom ni information personnelle.'),
+      if (!guided)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(children: [
+              const SayButton(k: 'prompt-free', french: freeGuideFr, size: 64),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Row(children: [
+                  const Icon(Icons.record_voice_over_rounded, color: navy, size: 30),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(s.langName ?? s.lang ?? '', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy))),
+                ]),
+              ),
+            ]),
+          ),
+        ),
       if (blocked) const Notice('Chargement des phrases… Hors connexion, ouvre d’abord l’application une fois avec Internet.'),
       const SizedBox(height: 22),
       LevelBars(phase == Phase.recording ? levels : List.filled(32, 0.08), color: phase == Phase.recording ? orange : line),
@@ -392,15 +439,15 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
           child: GestureDetector(
             onTap: phase == Phase.processing || blocked ? null : (phase == Phase.recording ? _stop : _start),
             child: Container(
-              width: 112,
-              height: 112,
+              width: 132,
+              height: 132,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: blocked ? line : (phase == Phase.recording ? red : orange),
                 border: Border.all(color: Colors.white, width: 6),
                 boxShadow: [BoxShadow(color: navy.withValues(alpha: .15), blurRadius: 18, offset: const Offset(0, 6))],
               ),
-              child: Icon(phase == Phase.recording ? Icons.stop_rounded : Icons.mic_rounded, size: 52, color: Colors.white),
+              child: Icon(phase == Phase.recording ? Icons.stop_rounded : Icons.mic_rounded, size: 64, color: Colors.white),
             ),
           ),
         ),
@@ -417,8 +464,6 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
           style: const TextStyle(color: muted),
         ),
       ),
-      const SizedBox(height: 6),
-      const Center(child: Text('Une seule phrase, entre 2 et 20 secondes. Endroit calme si possible.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 13))),
       if (error != null) ...[const SizedBox(height: 14), Notice(error!, error: true)],
       const SizedBox(height: 14),
       _captionsCard(),
@@ -461,8 +506,8 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
           ]),
           if (!capOn) ...[
             const Text(
-              'Pendant que tu parles, tes mots s’écrivent ici (en français par défaut). Le téléphone utilise son service de '
-              'reconnaissance vocale (souvent Google), qui peut traiter le son sur Internet : c’est pourquoi on te demande d’abord ton accord.',
+              'Tes mots s’écrivent ici (français). Le son peut passer par le service du téléphone (souvent Google) : '
+              'c’est pourquoi il faut ton accord.',
               style: TextStyle(color: muted, fontSize: 13),
             ),
             const SizedBox(height: 8),
@@ -483,11 +528,10 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
               ),
             ),
           if (capError != null) Text(capError!, style: const TextStyle(color: orange, fontSize: 13)),
-          const SizedBox(height: 4),
-          const Text(
-            'Le pular, le soussou, le maninka, le kissi, le guerzé et le toma ne sont encore reconnus par aucun téléphone : ce sont vos voix qui vont le permettre.',
-            style: TextStyle(color: muted, fontSize: 12),
-          ),
+          if (capOn) ...[
+            const SizedBox(height: 4),
+            const Text('Nos langues ne sont pas encore reconnues : vos voix vont le permettre.', style: TextStyle(color: muted, fontSize: 12)),
+          ],
         ]),
       ),
     );
@@ -512,7 +556,8 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
           child: Row(children: [
             IconButton.filled(
               onPressed: _togglePlay,
-              style: IconButton.styleFrom(backgroundColor: navy),
+              iconSize: 40,
+              style: IconButton.styleFrom(backgroundColor: navy, fixedSize: const Size(68, 68)),
               icon: Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
               tooltip: playing ? 'Arrêter' : 'Écouter',
             ),
@@ -529,6 +574,22 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
       item(a.loudOk, a.loudOk ? 'Pas de saturation' : 'Son saturé : éloigne un peu le téléphone'),
       if (!a.formatOk) item(false, 'Format reçu : ${a.sampleRate} Hz, ${a.channels} canal(aux) — 16 kHz mono attendu'),
       item(true, 'Langue : ${s.langName ?? s.lang}'),
+      if (error != null) ...[Notice(error!, error: true), const SizedBox(height: 10)],
+      const SizedBox(height: 8),
+      FilledButton.icon(
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(64), textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        onPressed: ok ? _send : null,
+        icon: const Icon(Icons.send_rounded, size: 28),
+        label: const Text('Envoyer ma contribution'),
+      ),
+      const SizedBox(height: 10),
+      OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+        onPressed: _discard,
+        icon: const Icon(Icons.replay_rounded, size: 26),
+        label: const Text('Refaire'),
+      ),
+      const SizedBox(height: 18),
       if (heard.isNotEmpty)
         Card(
           child: Padding(
@@ -566,11 +627,6 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
           const Text('Une autre personne vérifiera ton texte. Ce n’est pas obligatoire.', style: TextStyle(color: muted, fontSize: 13)),
         ],
       ),
-      if (error != null) ...[Notice(error!, error: true), const SizedBox(height: 10)],
-      const SizedBox(height: 10),
-      FilledButton.icon(onPressed: ok ? _send : null, icon: const Icon(Icons.send_rounded), label: const Text('Envoyer ma contribution')),
-      const SizedBox(height: 10),
-      OutlinedButton.icon(onPressed: _discard, icon: const Icon(Icons.refresh), label: const Text('Réenregistrer')),
     ];
   }
 
@@ -583,9 +639,9 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
       _ => 'Envoi en cours…',
     };
     final text = switch (sendState) {
-      'sent' => 'Elle sera écoutée et vérifiée par l’équipe. Tes points seront confirmés après validation.',
+      'sent' => 'Elle sera vérifiée. Tu la retrouves dans l’onglet « Moi ».',
       'failed' => error ?? 'Le serveur a refusé ce fichier.',
-      'queued' => 'Pas de connexion au serveur pour l’instant : elle partira toute seule dès que possible.',
+      'queued' => 'Elle partira toute seule dès qu’il y aura du réseau.',
       _ => '',
     };
     return [
@@ -603,12 +659,32 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
       Text(text, textAlign: TextAlign.center, style: const TextStyle(color: muted)),
       const SizedBox(height: 24),
       if (sendState != null) ...[
-        FilledButton(
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(64), textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           onPressed: () => _reset(next: true),
-          child: Text(guided && prompts.length > 1 ? 'Phrase suivante' : 'Enregistrer une autre phrase'),
+          icon: const Icon(Icons.arrow_forward_rounded, size: 28),
+          label: Text(guided && prompts.length > 1 ? 'Phrase suivante' : 'Enregistrer une autre phrase'),
         ),
         const SizedBox(height: 10),
-        OutlinedButton(onPressed: () => context.go('/accueil'), child: const Text('Retour à l’accueil')),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+              onPressed: () => context.go('/accueil'),
+              icon: const Icon(Icons.home_rounded),
+              label: const Text('Retour à l’accueil'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+              onPressed: () => context.go('/moi'),
+              icon: const Icon(Icons.person_rounded),
+              label: const Text('Mes voix'),
+            ),
+          ),
+        ]),
       ],
     ];
   }

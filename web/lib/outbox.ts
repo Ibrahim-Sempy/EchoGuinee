@@ -19,6 +19,7 @@ export type RecordingMeta = {
   client_created_at: string;
   transcription?: string | null;
   translation_fr?: string | null;
+  replaces?: string | null; // « Refaire » : remplace une de mes voix déjà reçues
 };
 
 export type TextMeta = {

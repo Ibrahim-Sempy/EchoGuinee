@@ -124,18 +124,30 @@ def withdraw(consent_id: uuid.UUID, body: schemas.WithdrawIn, db: Session = Depe
     recs = db.scalars(select(Recording).where(Recording.consent_id == c.id,
                                               Recording.status != "withdrawn")).all()
     for r in recs:
-        storage.delete(r.storage_key)
-        r.status = "withdrawn"
-        for a in r.annotations:
-            a.transcription = a.translation_fr = a.notes = None
-            a.is_current = False
-        settle_rewards(db, r.id, "cancelled")
+        _erase(db, r, storage)
     db.add(WithdrawalRequest(consent_id=c.id, processed_at=now(), recordings_affected=len(recs)))
     db.commit()
     return schemas.WithdrawOut(consent_id=c.id, recordings_withdrawn=len(recs))
 
 
 # ------------------------------------------------------------------ Enregistrements
+def _erase(db: Session, r: Recording, storage=None) -> None:
+    """Supprime l'audio du serveur et le texte associé ; la ligne reste (statut « withdrawn ») pour la traçabilité."""
+    (storage or get_storage()).delete(r.storage_key)
+    r.status = "withdrawn"
+    for a in r.annotations:
+        a.transcription = a.translation_fr = a.notes = None
+        a.is_current = False
+    settle_rewards(db, r.id, "cancelled")
+
+
+def _own_recording(db: Session, user: User, rec_id) -> Recording:
+    rec = db.get(Recording, rec_id)
+    if not rec or rec.status == "withdrawn" or rec.contributor_user_id != user.id:
+        raise HTTPException(404, "Enregistrement introuvable.")
+    return rec
+
+
 @router.post("/recordings", response_model=schemas.RecordingOut, status_code=201,
              summary="Téléverser un enregistrement (idempotent sur l'identifiant client)")
 async def upload_recording(
@@ -175,6 +187,11 @@ async def upload_recording(
     prompt = db.get(Prompt, meta.prompt_id) if meta.prompt_id else None
     if meta.prompt_id and not prompt:
         raise HTTPException(422, "Consigne inconnue.")
+    old = None
+    if meta.replaces:
+        old = db.get(Recording, meta.replaces)
+        if old and old.contributor_user_id != user.id:
+            raise HTTPException(403, "On ne peut remplacer que ses propres enregistrements.")
 
     data = await audio.read(s.max_upload_bytes + 1)
     if len(data) > s.max_upload_bytes:
@@ -213,16 +230,26 @@ async def upload_recording(
         ))
         rec.status = "annotated"
     add_pending_reward(db, user.id, rec.id)
+    if old is not None and old.status != "withdrawn":
+        _erase(db, old)  # « Refaire » : l'ancienne version disparaît une fois la nouvelle bien reçue
     db.commit()
     db.refresh(rec)
     return recording_out(rec)
 
 
-@router.get("/me/recordings", response_model=list[schemas.RecordingOut], summary="Mes contributions vocales")
+@router.get("/me/recordings", response_model=list[schemas.RecordingOut], summary="Mes contributions vocales (hors supprimées)")
 def my_recordings(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    recs = db.scalars(select(Recording).where(Recording.contributor_user_id == user.id)
+    recs = db.scalars(select(Recording).where(Recording.contributor_user_id == user.id, Recording.status != "withdrawn")
                       .order_by(Recording.received_at.desc())).unique().all()
     return [recording_out(r) for r in recs]
+
+
+@router.delete("/me/recordings/{rec_id}", summary="Supprimer un de mes enregistrements (audio effacé du serveur)")
+def delete_my_recording(rec_id: uuid.UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rec = _own_recording(db, user, rec_id)
+    _erase(db, rec)
+    db.commit()
+    return {"deleted": True, "code": rec.code}
 
 
 @router.get("/recordings/{rec_id}/audio", response_class=Response, summary="Écouter un enregistrement")

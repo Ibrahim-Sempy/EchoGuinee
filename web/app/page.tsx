@@ -40,7 +40,7 @@ export default function Welcome() {
           <h1 style={{ fontSize: 28 }}>Bienvenue !</h1>
           <p className="muted">Contribue à la construction d’un corpus vocal en langues guinéennes.</p>
         </div>
-        <AudioHint k="welcome" label="Écouter la présentation" />
+        <AudioHint k="welcome" label="Écouter la présentation" french="Bienvenue sur EchoGuinée. Nos langues, nos voix, notre avenir. Touche le nom de ta langue, puis appuie sur le bouton orange." />
         <h2 style={{ fontSize: 18, marginTop: 8 }}>Choisis ta langue</h2>
         {error && <div className="error">{error}</div>}
         <div className="stack" role="radiogroup" aria-label="Langue">

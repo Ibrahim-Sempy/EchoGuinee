@@ -1,9 +1,10 @@
 "use client";
 // Mes contributions : file locale (brouillons, en attente, refusées), statut serveur, retrait du consentement.
-import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
-import { Badge, TopBar, fmt } from "@/components/ui";
-import { apiFetch, STATUS_LABEL, type RecordingOut } from "@/lib/api";
+import { AudioHint, Badge, TopBar, fmt } from "@/components/ui";
+import { apiBlob, apiFetch, STATUS_LABEL, type RecordingOut } from "@/lib/api";
 import { onOutboxChange, outbox, syncOutbox, type OutboxItem } from "@/lib/outbox";
 import { session, type LocalConsent } from "@/lib/session";
 
@@ -50,6 +51,39 @@ export default function MyContributions() {
     if (confirm("Supprimer définitivement cet enregistrement de ton téléphone ?")) await outbox.remove(item.id);
   };
 
+  // ▶ réécouter / 🗑 supprimer une voix déjà reçue (le serveur efface l'audio)
+  const player = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
+  useEffect(() => () => player.current?.pause(), []);
+  const listen = async (r: RecordingOut) => {
+    player.current?.pause();
+    if (playing === r.id) return setPlaying(null);
+    try {
+      const blob = await apiBlob(`/recordings/${r.id}/audio`, session.token);
+      const a = new Audio(URL.createObjectURL(blob));
+      a.onended = () => setPlaying(null);
+      player.current = a;
+      setPlaying(r.id);
+      await a.play();
+    } catch (e) {
+      setPlaying(null);
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "Lecture impossible (connexion requise)." });
+    }
+  };
+  const del = async (r: RecordingOut) => {
+    if (!confirm(`Supprimer cette voix ?\n« ${r.prompt_text || "Enregistrement libre"} »`)) return;
+    try {
+      await apiFetch(`/me/recordings/${r.id}`, { method: "DELETE", token: session.token });
+      if (playing === r.id) player.current?.pause();
+      setServer((s) => (s || []).filter((x) => x.id !== r.id));
+      setMsg({ ok: true, text: "Voix supprimée. Elle est effacée du serveur." });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : "Suppression impossible (connexion requise)." });
+    }
+  };
+  const redoHref = (r: RecordingOut) =>
+    `/enregistrer?mode=${["free", "game", "image"].includes(r.mode) ? r.mode : "guided"}${r.prompt_id ? `&prompt=${r.prompt_id}` : ""}&replace=${r.id}`;
+
   const withdraw = async () => {
     if (!consent) return;
     if (!confirm("Retirer ton consentement ? Tous tes enregistrements seront supprimés de nos serveurs.")) return;
@@ -72,8 +106,10 @@ export default function MyContributions() {
 
   return (
     <main className="app">
-      <TopBar title="Mes contributions" back="/accueil" />
+      <TopBar title="Mes voix" back="/accueil" />
       <div className="container stack">
+        <AudioHint k="me" label="Écouter : comment ça marche"
+          french="Ici, toutes tes voix. Appuie sur le bouton bleu pour réécouter. Le bouton orange, avec la flèche, sert à refaire. La poubelle rouge sert à supprimer." />
         {msg && <div className={msg.ok ? "success" : "error"}>{msg.text}</div>}
 
         <section className="card">
@@ -116,12 +152,19 @@ export default function MyContributions() {
           ) : (
             <div className="list">
               {server.map((r) => (
-                <div className="item" key={r.id}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600 }}>{r.prompt_text || "Enregistrement libre"}</div>
-                    <div className="small muted">{r.code} · {fmt(r.duration_s)} · {new Date(r.received_at).toLocaleDateString("fr-FR")}</div>
+                <div className="voice" key={r.id}>
+                  <button className="voice-play" data-on={playing === r.id ? "1" : undefined} onClick={() => listen(r)}
+                    aria-label={playing === r.id ? "Arrêter" : "Écouter"}>
+                    <Icon name={playing === r.id ? "stop" : "play"} size={30} />
+                  </button>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="row" style={{ gap: 8 }}><Badge status={r.status} label={STATUS_LABEL[r.status]} /><span className="small muted">{fmt(r.duration_s)}</span></div>
+                    <div style={{ fontWeight: 600, marginTop: 4 }}>{r.prompt_text || "Enregistrement libre"}</div>
                   </div>
-                  <Badge status={r.status} label={STATUS_LABEL[r.status]} />
+                  <div className="voice-actions">
+                    <Link className="btn outline small redo" href={redoHref(r)}><Icon name="refresh" size={18} /> Refaire</Link>
+                    <button className="btn danger small" onClick={() => del(r)}><Icon name="x" size={18} /> Supprimer</button>
+                  </div>
                 </div>
               ))}
             </div>

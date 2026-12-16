@@ -120,6 +120,8 @@ void main() {
     }
 
     Future<void> tap(Finder f) async {
+      // Élément pas encore construit (plus bas dans une liste) : on fait défiler, comme le ferait la personne.
+      if (f.evaluate().isEmpty) await tester.scrollUntilVisible(f.first, 300, scrollable: find.byType(Scrollable).first);
       await tester.ensureVisible(f.first);
       await tester.pump();
       await tester.tap(f.first);
@@ -156,6 +158,12 @@ void main() {
     // 3. Enregistrement guidé, en ligne
     await waitFor(find.textContaining('Phrase 1 sur'));
     await shot('enregistrer');
+    // 🔊 La phrase à dire, à voix haute. Ici (Windows, aucune consigne enregistrée, pas de synthèse vocale) :
+    // le bouton doit le montrer honnêtement (haut-parleur barré) au lieu de faire semblant.
+    final sayPrompt = find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('say-prompt-'));
+    expect(sayPrompt, findsOneWidget);
+    await tap(sayPrompt);
+    await waitFor(find.descendant(of: sayPrompt, matching: find.byIcon(Icons.volume_off_rounded)));
     Future<void> recordOnce({int ms = 1500}) async {
       await tap(find.byIcon(Icons.mic_rounded));
       await waitFor(find.text('Parle maintenant… appuie pour arrêter.'));
@@ -220,15 +228,48 @@ void main() {
     await container.read(sessionProvider.notifier).setApiBase(apiBase);
     await container.read(syncProvider).sync();
     await waitFor(find.text('Tout est envoyé'));
-    await tap(find.text('Retour à l’accueil'));
-    await waitFor(find.text('Que veux-tu faire ?'));
-    await tester.scrollUntilVisible(find.text('Mes contributions'), 300, scrollable: find.byType(Scrollable).first);
-    await tap(find.text('Mes contributions'));
-    await waitFor(find.text('Reçues par EchoGuinée'));
-    await waitFor(find.text('À annoter'));
-    expect(find.text('À annoter'), findsNWidgets(2));
-    expect(find.text('Rien en attente : tout a été envoyé.'), findsOneWidget);
-    await shot('mes-contributions');
+
+    // 5b. Onglet « Moi » : mon profil et mes voix (▶ écouter, 🔁 refaire, 🗑 supprimer)
+    await tap(find.text('Mes voix'));
+    await waitFor(find.byKey(const ValueKey('me-name')));
+    await waitFor(find.text('En vérification'));
+    expect(find.text('En vérification'), findsNWidgets(2));
+    await shot('moi');
+    Finder keyed(String prefix) =>
+        find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith(prefix));
+    final device0 = Api(apiBase, token: prefs.getString('eg.token'));
+    final voices0 = (await tester.runAsync(() => device0.get('/me/recordings')) as List).cast<Map>();
+    expect(voices0.length, 2);
+    // ▶ réécouter la plus récente (téléchargée depuis le serveur)
+    await tap(find.byKey(ValueKey('play-${voices0[0]['id']}')));
+    await waitFor(find.descendant(of: find.byKey(ValueKey('play-${voices0[0]['id']}')), matching: find.byIcon(Icons.stop_rounded)));
+    await shot('moi-ecoute');
+    await tap(find.byKey(ValueKey('play-${voices0[0]['id']}')));
+    // 🗑 supprimer la plus récente : confirmation, puis effacée du serveur
+    await tap(find.byKey(ValueKey('delete-${voices0[0]['id']}')));
+    await waitFor(find.byKey(const ValueKey('delete-confirm')));
+    await shot('moi-supprimer');
+    await tap(find.byKey(const ValueKey('delete-confirm')));
+    await waitFor(find.textContaining('Voix supprimée'));
+    expect(find.text('En vérification'), findsOneWidget);
+    // 🔁 refaire la première : nouvel enregistrement de la même phrase, qui remplace l'ancien sur le serveur
+    await tap(find.byKey(ValueKey('redo-${voices0[1]['id']}')));
+    await waitFor(find.byIcon(Icons.mic_rounded));
+    expect(find.textContaining(voices0[1]['prompt_text'] as String), findsOneWidget);
+    await tap(find.byIcon(Icons.mic_rounded));
+    await waitFor(find.text('Parle maintenant… appuie pour arrêter.'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));
+    await tap(find.byIcon(Icons.stop_rounded));
+    await waitFor(find.text('Envoyer ma contribution'));
+    await tap(find.text('Envoyer ma contribution'));
+    await waitFor(find.text('Merci ! Contribution envoyée.'));
+    final voices1 = (await tester.runAsync(() => device0.get('/me/recordings')) as List).cast<Map>();
+    expect(voices1.length, 1, reason: 'l’ancienne version est remplacée, la supprimée a disparu');
+    expect(voices1[0]['id'], isNot(voices0[1]['id']));
+    expect(voices1[0]['prompt_id'], voices0[1]['prompt_id']);
+    await tap(find.text('Mes voix'));
+    await waitFor(find.byKey(ValueKey('voice-${voices1[0]['id']}')));
+    expect(keyed('voice-').evaluate().length, 1);
 
     final router = container.read(routerProvider);
     Future<void> home() async {
@@ -241,11 +282,11 @@ void main() {
     // 6. Accueil : les six modules
     await home();
     await shot('accueil-modules');
-    for (final m in ['Voix', 'Jeux', 'Images', 'Textes', 'Quiz', 'Défis']) {
+    for (final m in ['Jeux', 'Images', 'Textes', 'Quiz', 'Défis', 'Libre']) {
       expect(find.text(m), findsWidgets, reason: 'module $m');
     }
     // Barre d'onglets : le bouton central ouvre l'enregistrement par-dessus les onglets.
-    for (final t in ['Accueil', 'Enregistrer', 'Envois']) {
+    for (final t in ['Accueil', 'Enregistrer', 'Moi']) {
       expect(find.text(t), findsWidgets, reason: 'onglet $t');
     }
     await tap(find.byTooltip('Enregistrer ma voix'));

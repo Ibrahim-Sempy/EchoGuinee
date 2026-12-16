@@ -7,10 +7,19 @@ import 'package:go_router/go_router.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../ui/pseudonym.dart';
+import '../ui/say.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
-const _genders = [('F', 'Femme'), ('M', 'Homme'), ('X', 'Autre'), ('', 'Je préfère ne pas dire')];
+const _genders = [
+  ('F', 'Femme', Icons.woman_rounded),
+  ('M', 'Homme', Icons.man_rounded),
+  ('X', 'Autre', Icons.person_rounded),
+  ('', 'Je préfère ne pas dire', Icons.visibility_off_rounded),
+];
+const profileGuideFr = 'Ici, ton profil. Pas de nom, pas de numéro, pas de mot de passe. '
+    'Touche l’image qui te correspond : femme ou homme. Puis ton âge, puis ta région. Tout est facultatif. '
+    'Ensuite, appuie sur le bouton orange en bas.';
 const _ages = ['18-29', '30-49', '50-64', '65+'];
 const _regions = ['Conakry', 'Boké', 'Kindia', 'Mamou', 'Labé', 'Faranah', 'Kankan', 'Nzérékoré', 'Hors de Guinée'];
 
@@ -149,30 +158,56 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             if (offline) const Padding(padding: EdgeInsets.only(top: 8), child: Notice('Hors connexion : profil affiché tel qu’enregistré sur ce téléphone.')),
             sectionGap,
           ],
-          const Notice(
-            'Pas de compte, pas de mot de passe : ton profil est lié à ce téléphone. '
-            'Pas de nom, pas de numéro : tu restes anonyme. Ces informations aident seulement à avoir des voix variées.',
-            icon: Icons.lock_outline,
-          ),
+          Row(children: [
+            const SayButton(k: 'profile', french: profileGuideFr, size: 56),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Row(children: [
+                Icon(Icons.lock_rounded, color: green, size: 28),
+                SizedBox(width: 8),
+                Expanded(child: Text('Pas de nom, pas de numéro, pas de mot de passe.', style: TextStyle(color: navy, fontWeight: FontWeight.w600))),
+              ]),
+            ),
+          ]),
           sectionGap,
           Text('Je suis', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final (v, l) in _genders)
-              ChoiceChip(label: Text(l), selected: gender == v, onSelected: (_) => setState(() => gender = v),
-                  labelStyle: TextStyle(color: gender == v ? Colors.white : navy, fontWeight: FontWeight.w600)),
-          ]),
+          GridView.count(
+            crossAxisCount: 4,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisSpacing: 8,
+            childAspectRatio: .78,
+            children: [
+              for (final (v, l, icon) in _genders)
+                _Pick(icon: icon, label: l, selected: gender == v, onTap: () => setState(() => gender = v)),
+            ],
+          ),
           sectionGap,
           Text('Mon âge', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final a in _ages)
-              ChoiceChip(label: Text('${a.replaceAll('-', ' à ')} ans'), selected: age == a,
-                  onSelected: (_) => setState(() => age = age == a ? '' : a),
-                  labelStyle: TextStyle(color: age == a ? Colors.white : navy, fontWeight: FontWeight.w600)),
-          ]),
+          GridView.count(
+            crossAxisCount: 4,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisSpacing: 8,
+            childAspectRatio: .9,
+            children: [
+              for (final a in _ages)
+                _Pick(
+                  big: a.replaceAll('-', '–'),
+                  label: '${a.replaceAll('-', ' à ')} ans',
+                  selected: age == a,
+                  onTap: () => setState(() => age = age == a ? '' : a),
+                ),
+            ],
+          ),
           const SizedBox(height: 6),
-          const Text('La collecte de voix est réservée aux personnes de 18 ans ou plus.', style: TextStyle(color: muted, fontSize: 13)),
+          const Row(children: [
+            Icon(Icons.block_rounded, color: red, size: 20),
+            SizedBox(width: 6),
+            Expanded(child: Text('Moins de 18 ans : pas de voix.', style: TextStyle(color: muted, fontSize: 13))),
+          ]),
           sectionGap,
           Text('Ma région', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
@@ -187,9 +222,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
           const SizedBox(height: 22),
           if (error != null) ...[Notice(error!, error: true), const SizedBox(height: 12)],
-          FilledButton(
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(62), textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
             onPressed: busy ? null : _save,
-            child: Text(busy ? 'Enregistrement…' : (editing ? 'Enregistrer mon profil' : 'Continuer')),
+            icon: Icon(editing ? Icons.check_rounded : Icons.arrow_forward_rounded, size: 28),
+            label: Text(busy ? 'Enregistrement…' : (editing ? 'Enregistrer mon profil' : 'Continuer')),
           ),
           if (editing) ...[
             sectionGap,
@@ -212,4 +249,41 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       ),
     );
   }
+}
+
+/// Choix en image : grosse icône (ou gros chiffre) + un mot. Bordure orange quand c'est choisi.
+class _Pick extends StatelessWidget {
+  const _Pick({this.icon, this.big, required this.label, required this.selected, required this.onTap});
+  final IconData? icon;
+  final String? big;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        selected: selected,
+        button: true,
+        label: label,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: selected ? orange.withValues(alpha: .1) : Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: selected ? orange : line, width: selected ? 2.5 : 1.5),
+            ),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              if (icon != null) Icon(icon, size: 40, color: selected ? orange : navy),
+              if (big != null)
+                FittedBox(child: Text(big!, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: selected ? orange : navy))),
+              const SizedBox(height: 4),
+              Text(label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11.5, color: navy, fontWeight: FontWeight.w600)),
+            ]),
+          ),
+        ),
+      );
 }

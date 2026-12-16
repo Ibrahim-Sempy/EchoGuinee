@@ -12,9 +12,13 @@ type Lang = { id: number; iso_code: string; name_fr: string; native_name: string
 type PromptRow = { id: number; kind: string; text_ref: string; is_active: boolean };
 
 const FIXED_KEYS: [string, string][] = [
-  ["welcome", "Accueil : présentation d’EchoGuinée"],
+  ["welcome", "Choix de la langue : présentation d’EchoGuinée"],
+  ["home", "Accueil : comment utiliser l’application"],
+  ["profile", "Profil : je suis, mon âge, ma région"],
   ["consent", "Consentement : lecture des conditions"],
+  ["record", "Enregistrer : comment faire"],
   ["prompt-free", "Enregistrement libre"],
+  ["me", "Onglet Moi : réécouter, refaire, supprimer mes voix"],
 ];
 
 function InstructionRow({ s, lang, k, label, present, onChange, ver }: { s: StaffSession; lang: string; k: string; label: string; present: boolean; onChange: () => void; ver: number }) {

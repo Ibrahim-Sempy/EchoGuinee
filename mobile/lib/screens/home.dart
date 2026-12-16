@@ -4,21 +4,31 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/api.dart';
+import '../data/guide.dart';
 import '../data/images.dart';
 import '../data/session.dart';
 import '../ui/pseudonym.dart';
+import '../ui/say.dart';
 import '../ui/tabs.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
+// Une image + un mot par module : pas de phrase à lire. Le bouton 🔊 explique tout à voix haute.
 const _modules = [
-  (route: '/enregistrer?mode=guided', icon: Icons.mic_rounded, title: 'Voix', text: 'Dis des phrases utiles dans ta langue.'),
-  (route: '/jeux', icon: Icons.sports_esports_outlined, title: 'Jeux', text: 'Missions : téléphone, marché.'),
-  (route: '/images', icon: Icons.image_outlined, title: 'Images', text: 'Décris une scène de la vie.'),
-  (route: '/textes', icon: Icons.edit_note, title: 'Textes', text: 'Propose mots, proverbes, traductions.'),
-  (route: '/quiz', icon: Icons.quiz_outlined, title: 'Quiz', text: 'Écoute une voix, trouve le sens.'),
-  (route: '/defis', icon: Icons.emoji_events_outlined, title: 'Défis', text: 'Objectifs par langue et région, badges.'),
+  (route: '/jeux', icon: Icons.sports_esports_rounded, title: 'Jeux', color: Color(0xFF1F8A4C)),
+  (route: '/images', icon: Icons.image_rounded, title: 'Images', color: Color(0xFF7B3FA0)),
+  (route: '/textes', icon: Icons.edit_note_rounded, title: 'Textes', color: Color(0xFF0B1F3B)),
+  (route: '/quiz', icon: Icons.quiz_rounded, title: 'Quiz', color: Color(0xFFF57C00)),
+  (route: '/defis', icon: Icons.emoji_events_rounded, title: 'Défis', color: Color(0xFFB8860B)),
+  (route: '/enregistrer?mode=free', icon: Icons.record_voice_over_rounded, title: 'Libre', color: Color(0xFFC0392B)),
 ];
+
+const homeGuideFr = 'Bienvenue sur EchoGuinée. Appuie sur le gros micro orange pour enregistrer ta voix dans ta langue. '
+    'En dessous, les jeux, les images, les textes, le quiz et les défis. '
+    'En bas, à droite, l’onglet Moi montre ton profil et toutes tes voix : tu peux les réécouter, les refaire ou les supprimer.';
+
+/// Consignes audio de base gardées sur le téléphone dès qu'il y a du réseau.
+const guideKeys = ['welcome', 'home', 'me', 'record', 'profile', 'consent', 'prompt-free'];
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -42,6 +52,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (mounted) setState(() => images = _images(n));
     });
     _loadProgress();
+    ref.read(voiceGuideProvider).prefetch(guideKeys);
   }
 
   List<Map<String, dynamic>> _images(SessionNotifier n) =>
@@ -73,7 +84,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: Image.asset('assets/logo-echoguinee.png', height: 34),
         actions: [
           const SyncChip(),
-          IconButton(tooltip: 'Mon profil', onPressed: () => context.push(ref.read(sessionProvider).hasProfile ? '/profil' : '/profil?next=/accueil'), icon: const Icon(Icons.account_circle_outlined)),
           IconButton(tooltip: 'Réglages', onPressed: () => context.push('/reglages'), icon: const Icon(Icons.settings_outlined)),
         ],
       ),
@@ -100,40 +110,88 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             if (offline)
               const Padding(
                 padding: EdgeInsets.only(bottom: 10),
-                child: Notice('Hors connexion : tu peux enregistrer, écrire et jouer au quiz « Nos langues ». Tout part dès le retour du réseau.'),
+                child: Row(children: [
+                  Icon(Icons.cloud_off_rounded, color: muted),
+                  SizedBox(width: 8),
+                  Expanded(child: Text('Sans réseau : tu peux quand même enregistrer.', style: TextStyle(color: muted, fontWeight: FontWeight.w600))),
+                ]),
               ),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.translate, color: navy),
-                title: Text(s.langName ?? s.lang ?? '—', style: const TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text('Ta langue'),
-                trailing: TextButton(onPressed: () => context.go('/'), child: const Text('Changer')),
+            Row(children: [
+              const SayButton(k: 'home', french: homeGuideFr, size: 60),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  label: 'Changer de langue',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => context.go('/'),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: line, width: 1.5)),
+                      child: Row(children: [
+                        const Icon(Icons.translate_rounded, color: navy, size: 26),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(s.langName ?? s.lang ?? '—', overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
+                        ),
+                        const Icon(Icons.swap_horiz_rounded, color: orange),
+                      ]),
+                    ),
+                  ),
+                ),
               ),
-            ),
+            ]),
             if (progress != null) ...[const SizedBox(height: 12), _progressCard(progress!)],
-            const SizedBox(height: 14),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(62), textStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-              onPressed: () => context.push('/enregistrer?mode=guided'),
-              icon: const Icon(Icons.mic_rounded, size: 26),
-              label: const Text('Enregistrer ma voix'),
-            ),
             const SizedBox(height: 18),
+            // Le geste central : un très gros micro, reconnaissable sans lire (le micro et son mot : un seul bouton).
+            Center(
+              child: Semantics(
+                button: true,
+                label: 'Enregistrer ma voix',
+                excludeSemantics: true,
+                child: InkWell(
+                  key: const ValueKey('home-mic'),
+                  borderRadius: BorderRadius.circular(24),
+                  onTap: () => context.push('/enregistrer?mode=guided'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Column(children: [
+                      Container(
+                        width: 150,
+                        height: 150,
+                        decoration: BoxDecoration(
+                          color: orange,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 6),
+                          boxShadow: [BoxShadow(color: navy.withValues(alpha: .18), blurRadius: 20, offset: const Offset(0, 8))],
+                        ),
+                        child: const Icon(Icons.mic_rounded, color: Colors.white, size: 76),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('Enregistrer ma voix', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: navy)),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 22),
             Text('Que veux-tu faire ?', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 10),
             GridView.count(
-              crossAxisCount: 2,
+              crossAxisCount: 3,
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: 1.05,
+              childAspectRatio: .95,
               children: [
                 for (final m in _modules)
                   _Module(
                     icon: m.icon,
                     title: m.title,
-                    text: m.text,
+                    color: m.color,
                     // Quiz et Défis sont des onglets : on y bascule ; les autres modules s'ouvrent par-dessus.
                     onTap: () => tabRoutes.contains(m.route) ? context.go(m.route) : context.push(m.route),
                   ),
@@ -170,20 +228,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 14),
-            OutlinedButton.icon(
-              onPressed: () => context.go('/contributions'),
-              icon: const Icon(Icons.inventory_2_outlined),
-              label: const Text('Mes contributions'),
-            ),
-            const SizedBox(height: 10),
-            const Text('Les points sont confirmés seulement après validation humaine de ta contribution.',
-                textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 13)),
           ],
         ),
       ),
     );
   }
+
+  Widget _mini(IconData icon, String value, Color color) => Expanded(
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(icon, color: color, size: 26),
+          const SizedBox(width: 4),
+          Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: navy)),
+        ]),
+      );
 
   Widget _progressCard(Map<String, dynamic> r) {
     final earned = (r['badges'] as List).where((b) => b['earned'] == true).length;
@@ -195,19 +252,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            // Icônes + nombres : se lit sans savoir lire.
             Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Niveau ${r['level']} · $earned badge${earned > 1 ? 's' : ''}', style: const TextStyle(color: muted, fontSize: 13)),
-                  Text('$xp XP · ${r['coins']} EchoCoins', style: const TextStyle(fontWeight: FontWeight.w800, color: navy)),
-                ]),
-              ),
-              if (pending > 0)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(color: orange.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
-                  child: Text('+$pending XP en attente', style: const TextStyle(color: orange, fontWeight: FontWeight.w700, fontSize: 12)),
-                ),
+              _mini(Icons.star_rounded, '${r['level']}', orange),
+              _mini(Icons.monetization_on_rounded, '${r['coins']}', const Color(0xFFB8860B)),
+              _mini(Icons.military_tech_rounded, '$earned', navy),
+              if (pending > 0) _mini(Icons.hourglass_top_rounded, '+$pending', muted),
             ]),
             const SizedBox(height: 8),
             ClipRRect(
@@ -222,9 +272,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 }
 
 class _Module extends StatelessWidget {
-  const _Module({required this.icon, required this.title, required this.text, required this.onTap});
+  const _Module({required this.icon, required this.title, required this.color, required this.onTap});
   final IconData icon;
-  final String title, text;
+  final String title;
+  final Color color;
   final VoidCallback onTap;
 
   @override
@@ -232,16 +283,11 @@ class _Module extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              CircleAvatar(backgroundColor: orange.withValues(alpha: .12), child: Icon(icon, color: orange)),
-              const Spacer(),
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w800, color: navy, fontSize: 17)),
-              const SizedBox(height: 2),
-              Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: muted, fontSize: 13)),
-            ]),
-          ),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            CircleAvatar(radius: 30, backgroundColor: color, child: Icon(icon, color: Colors.white, size: 32)),
+            const SizedBox(height: 8),
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w800, color: navy, fontSize: 16)),
+          ]),
         ),
       );
 }

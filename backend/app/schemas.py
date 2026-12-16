@@ -142,6 +142,8 @@ class RecordingMeta(BaseModel):
     client_created_at: datetime | None = None
     transcription: str | None = Field(default=None, max_length=2000)
     translation_fr: str | None = Field(default=None, max_length=2000)
+    # « Refaire » : ce nouvel enregistrement remplace un des miens (l'ancien est supprimé du serveur).
+    replaces: uuid.UUID | None = None
 
 
 class AnnotationOut(BaseModel):
@@ -166,6 +168,7 @@ class RecordingOut(BaseModel):
     duration_s: float
     speech_start_s: float | None
     speech_end_s: float | None
+    prompt_id: int | None = None
     prompt_text: str | None
     intent: str | None
     quality: dict

@@ -1,4 +1,4 @@
-// Barre d'onglets : Accueil · Quiz · [Enregistrer] · Défis · Envois (mes contributions).
+// Barre d'onglets : Accueil · Quiz · [Enregistrer] · Défis · Moi (mon profil et mes voix).
 // « Enregistrer » est une action (le geste central de l'application) : elle ouvre l'écran d'enregistrement
 // par-dessus les onglets, avec un retour.
 import 'package:flutter/material.dart';
@@ -8,7 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../data/sync.dart';
 import 'theme.dart';
 
-const tabRoutes = ['/accueil', '/quiz', '', '/defis', '/contributions'];
+const tabRoutes = ['/accueil', '/quiz', '', '/defis', '/moi'];
 
 class TabsScaffold extends ConsumerWidget {
   const TabsScaffold({super.key, required this.location, required this.child});
@@ -43,24 +43,24 @@ class TabsScaffold extends ConsumerWidget {
             }
           },
           destinations: [
-            const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Accueil'),
-            const NavigationDestination(icon: Icon(Icons.quiz_outlined), selectedIcon: Icon(Icons.quiz), label: 'Quiz'),
+            const NavigationDestination(icon: Icon(Icons.home_outlined, size: 28), selectedIcon: Icon(Icons.home, size: 28), label: 'Accueil'),
+            const NavigationDestination(icon: Icon(Icons.quiz_outlined, size: 28), selectedIcon: Icon(Icons.quiz, size: 28), label: 'Quiz'),
             NavigationDestination(
               icon: Container(
-                width: 44,
-                height: 44,
+                width: 52,
+                height: 52,
                 decoration: const BoxDecoration(color: orange, shape: BoxShape.circle),
-                child: const Icon(Icons.mic_rounded, color: Colors.white, size: 24),
+                child: const Icon(Icons.mic_rounded, color: Colors.white, size: 30),
               ),
               label: 'Enregistrer',
               tooltip: 'Enregistrer ma voix',
             ),
-            const NavigationDestination(icon: Icon(Icons.emoji_events_outlined), selectedIcon: Icon(Icons.emoji_events), label: 'Défis'),
+            const NavigationDestination(icon: Icon(Icons.emoji_events_outlined, size: 28), selectedIcon: Icon(Icons.emoji_events, size: 28), label: 'Défis'),
             NavigationDestination(
-              icon: Badge(isLabelVisible: waiting > 0, label: Text('$waiting'), child: const Icon(Icons.inventory_2_outlined)),
-              selectedIcon: Badge(isLabelVisible: waiting > 0, label: Text('$waiting'), child: const Icon(Icons.inventory_2)),
-              label: 'Envois',
-              tooltip: 'Mes contributions',
+              icon: Badge(isLabelVisible: waiting > 0, label: Text('$waiting'), child: const Icon(Icons.person_outline_rounded, size: 28)),
+              selectedIcon: Badge(isLabelVisible: waiting > 0, label: Text('$waiting'), child: const Icon(Icons.person_rounded, size: 28)),
+              label: 'Moi',
+              tooltip: 'Mon profil et mes voix',
             ),
           ],
         ),

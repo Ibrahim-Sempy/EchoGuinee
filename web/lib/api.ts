@@ -82,6 +82,7 @@ export type RecordingOut = {
   duration_s: number;
   speech_start_s: number | null;
   speech_end_s: number | null;
+  prompt_id?: number | null;
   prompt_text: string | null;
   intent: string | null;
   quality: { warnings?: string[]; peak?: number };
