@@ -1,4 +1,4 @@
-# Moteur linguistique
+# Composition audio et contrôle des prises
 
 ## Fonctions actives
 
@@ -8,7 +8,6 @@
 
 ## Services Dart disponibles sans changement des écrans
 
-- `lib/data/linguistics.dart` contient la normalisation NFC, le découpage en mots et phrases, les suggestions, les règles phonétiques vérifiées et la recherche de traductions validées. Les règles doivent être fournies par langue.
 - `AppDb.composeLocal` dans `lib/data/phrases.dart` assemble les segments disponibles dans la file locale pour une langue et un consentement. Le téléphone conserve la politique existante de suppression après envoi. La préécoute locale ne remplace pas une revue humaine.
 - `Pairs` et `dailyChallenges` dans `lib/data/challenges.dart` fournissent les règles solo et duo ainsi que le décompte des références personnelles distinctes. Les scores locaux ne modifient pas les XP du serveur.
 

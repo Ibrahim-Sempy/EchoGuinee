@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:echoguinee/data/db.dart';
-import 'package:echoguinee/data/linguistics.dart';
+
 import 'package:echoguinee/data/phrases.dart';
 import 'package:echoguinee/data/wav.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,27 +23,15 @@ void main() {
     expect(g.won, isTrue);
     expect(g.scores, [0, 3]);
   });
-  test(
-    'La composition privilégie la phrase entière et respecte les versions',
-    () {
-      Entry row(String text) => {
-        'text': text,
-        'audioText': text,
-        'lang': 'fuf',
-        'speaker': 'A',
-        'validated': true,
-        'audioValidated': true,
-      };
-      final d = Dictionary(
-        [row('a'), row('b'), row('a b')],
-        'fuf',
-        LanguageProfile({}),
-      );
-      expect(d.compose('a b', french: false), hasLength(1));
-      expect(d.compose('a c', french: false), isEmpty);
-      expect(nfc('n\u0303'), 'ñ');
-    },
-  );
+  test('Prise entière, accents et couverture complète', () {
+    final clips = [
+      {'text': 'a'},
+      {'text': 'ñ'},
+      {'text': 'a ñ'},
+    ];
+    expect(selectClips('a n\u0303', clips), [clips.last]);
+    expect(selectClips('a c', clips), isEmpty);
+  });
   test('Préécoute locale, répétition, consentement et intégrité', () async {
     final dir = Directory.systemTemp.createTempSync();
     final db = AppDb(NativeDatabase.memory());

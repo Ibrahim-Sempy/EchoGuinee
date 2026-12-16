@@ -5,13 +5,13 @@ import 'package:crypto/crypto.dart';
 
 import 'dart:convert';
 import 'db.dart';
-import 'linguistics.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unicode;
 import 'wav.dart';
 
 // Produce a single preview, leaving the signed source files untouched.
 Future<Uint8List> joinVoiceClips(
   AppDb db,
-  List<Entry> rows,
+  List<Map<String, dynamic>> rows,
   String language,
   String consentId,
 ) async {
@@ -114,9 +114,8 @@ extension LocalPhrases on AppDb {
     required String language,
     required String consentId,
     bool french = false,
-    LanguageProfile? profile,
   }) async {
-    final clips = <Entry>[];
+    final clips = <Map<String, dynamic>>[];
     for (final item in await toSend()) {
       if (item.status != 'pending' ||
           item.audioPath == null ||
@@ -134,7 +133,6 @@ extension LocalPhrases on AppDb {
       }
       clips.add({
         'id': item.id,
-        'speaker': consentId,
         'lang': language,
         'text': transcript,
         'audioText': transcript,
@@ -142,12 +140,7 @@ extension LocalPhrases on AppDb {
         'fr': meta['prompt_id'] == null ? '' : item.label,
       });
     }
-    final plan = planPhrase(
-      text,
-      profile ?? LanguageProfile({}),
-      clips,
-      french: french,
-    );
+    final plan = selectClips(text, clips, french: french);
     for (final row in plan) {
       final item = await byId(row['id']);
       if (item?.audioPath == null) {
@@ -160,4 +153,40 @@ extension LocalPhrases on AppDb {
     }
     return joinVoiceClips(this, plan, language, consentId);
   }
+}
+
+/// Sélectionne des extraits exacts, sans traduction ni suggestion.
+List<Map<String, dynamic>> selectClips(
+  String text,
+  List<Map<String, dynamic>> clips, {
+  bool french = false,
+}) {
+  String clean(String value) {
+    final normalized = unicode
+        .nfc(value)
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    return french ? normalized.toLowerCase() : normalized;
+  }
+
+  final input = clean(text);
+  if (input.isEmpty || input.length > 512) return [];
+  final words = input.split(' ');
+  if (words.length > 64) return [];
+  final byLabel = {
+    for (final clip in clips) clean(clip[french ? 'fr' : 'text']): clip,
+  };
+  final paths = <int, List<Map<String, dynamic>>>{words.length: []};
+  for (int i = words.length - 1; i >= 0; i--) {
+    for (int end = words.length; end > i; end--) {
+      final rest = paths[end];
+      if (rest == null) continue;
+      final clip = byLabel[words.sublist(i, end).join(' ')];
+      if (clip != null &&
+          (paths[i] == null || paths[i]!.length > rest.length + 1)) {
+        paths[i] = [clip, ...rest];
+      }
+    }
+  }
+  return paths[0] ?? [];
 }
