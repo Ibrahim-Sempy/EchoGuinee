@@ -85,12 +85,14 @@ class Api {
   }
 
   /// Envoi multipart d'un enregistrement (métadonnées JSON + WAV).
-  Future<Map<String, dynamic>> uploadRecording(Map<String, dynamic> meta, String wavPath) async {
+  Future<Map<String, dynamic>> uploadRecording(Map<String, dynamic> meta, String wavPath, {List<int>? verifiedBytes}) async {
     final body = await _handle(() async {
       final req = http.MultipartRequest('POST', _u('/recordings'))
         ..headers.addAll(_auth)
         ..fields['metadata'] = jsonEncode(meta)
-        ..files.add(await http.MultipartFile.fromPath('audio', wavPath, filename: '${meta['id']}.wav'));
+        ..files.add(verifiedBytes == null
+            ? await http.MultipartFile.fromPath('audio', wavPath, filename: '${meta['id']}.wav')
+            : http.MultipartFile.fromBytes('audio', verifiedBytes, filename: '${meta['id']}.wav'));
       return _client.send(req).then(http.Response.fromStream);
     });
     return (body as Map).cast<String, dynamic>();

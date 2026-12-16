@@ -197,6 +197,15 @@ def write_zip(res: ExportResult, purpose: str) -> bytes:
         z.writestr(schema["csv_filename"], csv_buf.getvalue().encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
         if extra_cols:
             z.writestr(schema["extra_csv_filename"], extra_buf.getvalue().encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+        translations = (
+            json.dumps({**row, **extra, "sha256": rec.sha256,
+                        "annotation_id": rec.current_annotation.id},
+                       ensure_ascii=False)
+            for row, extra, rec in zip(res.rows, res.extra_rows, res.included, strict=True)
+            if rec.current_annotation
+        )
+        z.writestr("traductions.jsonl", "\n".join(translations) + "\n",
+                   compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("README.md", readme, compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("rapport_conformite.json", json.dumps(res.report, ensure_ascii=False, indent=2),
                    compress_type=zipfile.ZIP_DEFLATED)
