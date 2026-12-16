@@ -37,6 +37,7 @@ function Recorder() {
   const handle = useRef<RecorderHandle | null>(null);
   const timer = useRef<number | null>(null);
   const started = useRef(0);
+  const retries = useRef(0); // essais sans voix d'affilée
 
   // Pré-requis : langue, fiche locuteur, consentement actif.
   useEffect(() => {
@@ -84,6 +85,22 @@ function Recorder() {
     try {
       const blob = await h.stop();
       const a = await analyzeWav(blob);
+      const okDuration = a.duration >= MIN_S && a.duration <= MAX_S + 0.2;
+      if (!a.voiceOk || !okDuration) {
+        // Rien n'est gardé : sans voix (ou durée hors limites), on invite à recommencer.
+        const n = retries.current + 1;
+        retries.current = n;
+        setError(!a.voiceOk
+          ? (n > 1
+            ? "Toujours pas de voix… Parle plus fort, près du micro, puis appuie à nouveau. (Rien n’a été enregistré.)"
+            : "On n’a pas entendu ta voix. Rien n’a été enregistré : appuie sur le micro et parle à nouveau.")
+          : `Enregistrement de ${a.duration.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s : il faut entre ${MIN_S} et ${MAX_S} secondes. Rien n’a été gardé, recommence.`);
+        setLevels(Array(24).fill(0.05));
+        setElapsed(0);
+        setPhase("idle");
+        return;
+      }
+      retries.current = 0;
       const id = uuid();
       const meta: RecordingMeta = {
         id,
@@ -177,7 +194,7 @@ function Recorder() {
   };
 
   const durationOk = analysis ? analysis.duration >= MIN_S && analysis.duration <= MAX_S + 0.2 : false;
-  const voiceOk = analysis ? analysis.speechStart !== null && analysis.peak >= 0.02 : false;
+  const voiceOk = analysis ? analysis.voiceOk : false;
   const loudOk = analysis ? analysis.clippingRatio <= 0.01 : false; // > 1 % d'échantillons saturés, comme le serveur
   const title = phase === "review" ? "Vérification" : phase === "saved" ? "Contribution" : "Enregistrement";
 
@@ -221,6 +238,7 @@ function Recorder() {
               {phase === "recording" ? "Parle maintenant… appuie pour arrêter." : phase === "processing" ? "Préparation du fichier…" : "Appuie pour enregistrer"}
             </p>
             <p className="small muted center">Une seule phrase, entre {MIN_S} et {MAX_S} secondes. Endroit calme si possible.</p>
+            {error && phase === "idle" && <div className="error" role="alert">{error}</div>}
           </>
         )}
 

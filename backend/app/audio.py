@@ -56,8 +56,23 @@ def _samples(raw: bytes) -> array:
     return a
 
 
+# Détection de voix (mêmes règles sur le mobile : mobile/lib/data/wav.dart, et le web : web/lib/recorder.ts).
+# Une trame de 20 ms « porte de la voix » si son niveau dépasse nettement le bruit de fond (10e centile
+# des trames) et un plancher absolu ; il faut au moins MIN_VOICED_S de telles trames. Un silence, un
+# souffle, un clic ou un bruit continu (ventilateur) ne suffisent donc pas.
+VOICE_FLOOR, NOISE_RATIO, MIN_VOICED_S = 0.015, 2.5, 0.3
+
+
+def voiced_seconds(levels: list[float], frame_s: float) -> float:
+    if not levels:
+        return 0.0
+    noise = sorted(levels)[int(0.1 * (len(levels) - 1))]
+    thr = max(VOICE_FLOOR, noise * NOISE_RATIO)
+    return sum(1 for lv in levels if lv >= thr) * frame_s
+
+
 def speech_bounds(samples: array, rate: int, frame_ms: int = 20) -> tuple[float | None, float | None, float]:
-    """Bornes de parole par énergie (seuil adaptatif). Renvoie (début, fin, pic RMS)."""
+    """Bornes de parole par énergie (seuil adaptatif). Renvoie (début, fin, pic RMS) ; (None, None, …) sans voix."""
     frame = max(1, int(rate * frame_ms / 1000))
     levels: list[float] = []
     for start in range(0, len(samples), frame):
@@ -71,6 +86,8 @@ def speech_bounds(samples: array, rate: int, frame_ms: int = 20) -> tuple[float 
     if not levels:
         return None, None, 0.0
     peak_level = max(levels)
+    if voiced_seconds(levels, frame / rate) < MIN_VOICED_S:
+        return None, None, peak_level
     threshold = max(0.01, peak_level * 0.12)
     voiced = [i for i, lv in enumerate(levels) if lv >= threshold]
     if not voiced:
@@ -144,7 +161,7 @@ def inspect_wav(
 
     warnings: list[str] = []
     if begin is None or peak < 0.02:
-        raise AudioError("Aucune parole détectée : rapproche-toi du microphone et recommence.")
+        raise AudioError("Aucune voix détectée : on n'a entendu que du silence ou du bruit. Rapproche-toi du micro et recommence.")
     if clipped > 0.01:
         warnings.append("saturation")
     if rms < 0.005:

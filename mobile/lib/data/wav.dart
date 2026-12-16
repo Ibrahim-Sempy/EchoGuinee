@@ -6,6 +6,19 @@ import 'dart:typed_data';
 const double minSeconds = 2;
 const double maxSeconds = 20;
 
+// Détection de voix : mêmes règles que le serveur (backend/app/audio.py, voiced_seconds).
+// Une trame de 20 ms « porte de la voix » si elle dépasse nettement le bruit de fond (10e centile)
+// et un plancher absolu ; il en faut au moins 0,3 s. Silence, souffle, clic ou ventilateur : refusés.
+const double voiceFloor = 0.015, noiseRatio = 2.5, minVoicedSeconds = 0.3;
+
+double voicedSeconds(List<double> levels, double frameS) {
+  if (levels.isEmpty) return 0;
+  final sorted = [...levels]..sort();
+  final noise = sorted[(0.1 * (sorted.length - 1)).floor()];
+  final thr = math.max(voiceFloor, noise * noiseRatio);
+  return levels.where((l) => l >= thr).length * frameS;
+}
+
 class WavFormatError implements Exception {
   WavFormatError(this.message);
   final String message;
@@ -96,9 +109,10 @@ WavAnalysis analyzeWav(Uint8List bytes, {int nBars = 40}) {
     levels.add(math.sqrt(sum / math.max(c, 1)));
   }
   final top = levels.isEmpty ? 0.0 : levels.reduce(math.max);
+  final hasVoice = voicedSeconds(levels, frame / rate) >= minVoicedSeconds;
   final thr = math.max(0.01, top * 0.12);
-  final first = levels.indexWhere((l) => l >= thr);
-  final last = levels.lastIndexWhere((l) => l >= thr);
+  final first = hasVoice ? levels.indexWhere((l) => l >= thr) : -1;
+  final last = hasVoice ? levels.lastIndexWhere((l) => l >= thr) : -1;
   final duration = frameCount / rate;
   final per = math.max(1, levels.length ~/ nBars);
   final bars = <double>[];

@@ -1,5 +1,6 @@
 // Écran central : écouter la consigne, enregistrer une phrase (2 à 20 s), vérifier, envoyer.
 // L'enregistrement est écrit dans la base locale dès l'arrêt du micro : il survit à une coupure.
+// Sans voix détectée (silence, bruit seul), rien n'est gardé : on efface et on fait recommencer.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -7,6 +8,7 @@ import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
@@ -52,6 +54,7 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
   final transcription = TextEditingController();
   final player = AudioPlayer();
   bool playing = false;
+  int retries = 0; // essais sans voix d'affilée
 
   /// Tous les modes sauf « libre » s'appuient sur une consigne.
   bool get guided => widget.mode != 'free';
@@ -145,6 +148,31 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
       await r.dispose();
       if (path == null) throw const FileSystemException('aucun fichier produit');
       final a = analyzeWav(await File(path).readAsBytes());
+      if (!a.voiceOk || !a.durationOk || !a.formatOk) {
+        // Rien n'est gardé : sans voix (ou trop court/long), on efface et on invite à recommencer.
+        try {
+          await File(path).delete();
+        } on FileSystemException {
+          // déjà supprimé
+        }
+        HapticFeedback.mediumImpact();
+        setState(() {
+          retries++;
+          error = !a.voiceOk
+              ? (retries > 1
+                  ? 'Toujours pas de voix… Parle plus fort, près du téléphone, puis appuie sur le micro. (Rien n’a été enregistré.)'
+                  : 'On n’a pas entendu ta voix. Rien n’a été enregistré : appuie sur le micro et parle à nouveau.')
+              : !a.durationOk
+                  ? 'Enregistrement de ${frNum(a.duration)} s : il faut entre 2 et 20 secondes. Rien n’a été gardé, recommence.'
+                  : 'Format audio inattendu (${a.sampleRate} Hz). Rien n’a été gardé, recommence.';
+          levels = List.filled(32, 0.08);
+          elapsed = 0;
+          draftId = null;
+          phase = Phase.idle;
+        });
+        return;
+      }
+      retries = 0;
       final s = ref.read(sessionProvider);
       final pr = prompt;
       final meta = {

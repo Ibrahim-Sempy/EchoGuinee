@@ -1,10 +1,12 @@
-// Fiche locuteur pseudonyme : aucune donnée d'identité (ni nom, ni téléphone). Tout est facultatif.
+// Mon profil : sans inscription ni connexion. Le profil est lié à ce téléphone (jeton d'appareil),
+// pseudonyme seulement : aucun nom, aucun numéro, aucun mot de passe. Tout est facultatif et modifiable.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/api.dart';
 import '../data/session.dart';
+import '../ui/pseudonym.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -25,7 +27,44 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   String age = '';
   String region = '';
   bool busy = false;
+  bool offline = false;
   String? error;
+  Map<String, dynamic>? progress;
+  late final bool editing = ref.read(sessionProvider).hasProfile;
+
+  @override
+  void initState() {
+    super.initState();
+    final n = ref.read(sessionProvider.notifier);
+    _apply(n.cachedObj('speaker'));
+    progress = n.cachedObj('progress');
+    if (editing) _refresh();
+  }
+
+  void _apply(Map<String, dynamic>? sp) {
+    if (sp == null) return;
+    gender = (sp['gender'] as String?) ?? '';
+    age = (sp['age_band'] as String?) ?? '';
+    region = (sp['region'] as String?) ?? '';
+    if (!_regions.contains(region)) region = '';
+  }
+
+  Future<void> _refresh() async {
+    final n = ref.read(sessionProvider.notifier);
+    try {
+      final (sp, off) = await n.getOrCached('/me/speaker', 'speaker');
+      final (pr, _) = await n.getOrCached('/me/progress', 'progress');
+      await n.refreshPseudonym();
+      if (!mounted) return;
+      setState(() {
+        _apply(sp);
+        progress = pr ?? progress;
+        offline = off;
+      });
+    } on ApiException {
+      // fiche absente côté serveur : on garde l'affichage local
+    }
+  }
 
   Future<void> _save() async {
     setState(() {
@@ -36,16 +75,32 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     try {
       await n.ensureDevice();
       final s = ref.read(sessionProvider);
-      final sp = await s.api().send('PUT', '/me/speaker', {
+      final sp = (await s.api().send('PUT', '/me/speaker', {
         'gender': gender.isEmpty ? null : gender,
         'age_band': age.isEmpty ? null : age,
         'region': region.isEmpty ? null : region,
         'mother_language': s.lang,
-      });
+      }) as Map)
+          .cast<String, dynamic>();
+      await n.cacheObj('speaker', sp);
       await n.setSpeaker(sp['code'] as String);
-      if (mounted) context.go(widget.next ?? '/consentement');
+      if (!mounted) return;
+      if (editing) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profil enregistré.')));
+        if (widget.next == null && context.canPop()) {
+          context.pop();
+        } else {
+          context.go(widget.next ?? '/accueil');
+        }
+      } else {
+        context.go(widget.next ?? '/consentement');
+      }
     } on ApiException catch (e) {
-      setState(() => error = e.status == 0 ? 'Il faut une connexion pour créer ta fiche (une seule fois). ${e.message}' : e.message);
+      setState(() => error = e.status == 0
+          ? (editing
+              ? 'Hors connexion : ton profil n’a pas changé. Réessaie quand le réseau revient.'
+              : 'Il faut une connexion pour créer ton profil (une seule fois). ${e.message}')
+          : e.message);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -53,13 +108,52 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final s = ref.watch(sessionProvider);
+    final pr = progress;
     return Scaffold(
-      appBar: AppBar(title: const Text('Ma fiche de voix')),
+      appBar: AppBar(title: Text(editing ? 'Mon profil' : 'Ma fiche de voix')),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          const Notice('Pas de nom, pas de numéro : tu restes anonyme. Ces informations aident seulement à avoir des voix variées.',
-              icon: Icons.lock_outline),
+          if (editing) ...[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(children: [
+                  CircleAvatar(
+                    radius: 28,
+                    backgroundColor: orange,
+                    child: Text((s.pseudonym ?? '?').substring(0, 1).toUpperCase(),
+                        style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(s.pseudonym ?? 'Sans pseudonyme', key: const ValueKey('profil-pseudo'),
+                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: navy)),
+                      const SizedBox(height: 2),
+                      Text(
+                        pr == null
+                            ? 'Langue : ${s.langName ?? s.lang ?? '—'}'
+                            : 'Niveau ${pr['level']} · ${pr['xp']} XP · ${pr['coins']} pièces\n'
+                                '${pr['validated_recordings']} voix validée${(pr['validated_recordings'] as int) > 1 ? 's' : ''} · langue : ${s.langName ?? s.lang ?? '—'}',
+                        style: const TextStyle(color: muted, fontSize: 13),
+                      ),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const PseudonymTile(),
+            if (offline) const Padding(padding: EdgeInsets.only(top: 8), child: Notice('Hors connexion : profil affiché tel qu’enregistré sur ce téléphone.')),
+            sectionGap,
+          ],
+          const Notice(
+            'Pas de compte, pas de mot de passe : ton profil est lié à ce téléphone. '
+            'Pas de nom, pas de numéro : tu restes anonyme. Ces informations aident seulement à avoir des voix variées.',
+            icon: Icons.lock_outline,
+          ),
           sectionGap,
           Text('Je suis', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
@@ -83,6 +177,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           Text('Ma région', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
+            key: ValueKey('region-$region'),
             initialValue: region,
             items: [
               const DropdownMenuItem(value: '', child: Text('Je préfère ne pas dire')),
@@ -92,7 +187,27 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
           const SizedBox(height: 22),
           if (error != null) ...[Notice(error!, error: true), const SizedBox(height: 12)],
-          FilledButton(onPressed: busy ? null : _save, child: Text(busy ? 'Enregistrement…' : 'Continuer')),
+          FilledButton(
+            onPressed: busy ? null : _save,
+            child: Text(busy ? 'Enregistrement…' : (editing ? 'Enregistrer mon profil' : 'Continuer')),
+          ),
+          if (editing) ...[
+            sectionGap,
+            Text('Mes données', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text('Code locuteur : ${s.speakerCode ?? '—'}', style: const TextStyle(color: muted)),
+            const SizedBox(height: 4),
+            const Text(
+              'Pour retirer ton accord et supprimer tes voix, utilise ton code de retrait dans les réglages. '
+              'Garde ce code : sans compte, c’est lui qui prouve que les voix sont les tiennes.',
+              style: TextStyle(color: muted, fontSize: 13),
+            ),
+            TextButton.icon(
+              onPressed: () => context.push('/reglages'),
+              icon: const Icon(Icons.settings_outlined, size: 18),
+              label: const Text('Ouvrir les réglages'),
+            ),
+          ],
         ],
       ),
     );

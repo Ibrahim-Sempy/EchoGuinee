@@ -17,10 +17,12 @@ function ProfileForm() {
   const [region, setRegion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     const s = session.speaker;
     if (s) {
+      setEditing(true);
       setGender(s.gender || "");
       setAge(s.age_band || "");
       setRegion(s.region || "");
@@ -40,7 +42,9 @@ function ProfileForm() {
       session.speaker = sp;
       router.push(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Erreur inconnue. Vérifie ta connexion.");
+      setError(!navigator.onLine
+        ? "Hors connexion : ton profil n’a pas changé. Réessaie quand le réseau revient."
+        : e instanceof Error ? e.message : "Erreur inconnue. Vérifie ta connexion.");
     } finally {
       setBusy(false);
     }
@@ -50,7 +54,7 @@ function ProfileForm() {
     <main className="app">
       <TopBar title="Mon profil" back />
       <div className="container stack">
-        <div className="notice">Nous ne demandons ni ton nom ni ton numéro. Ces informations aident seulement à représenter toutes les voix de Guinée. Tu peux ne rien remplir.</div>
+        <div className="notice">Pas de compte, pas de mot de passe : ton profil est lié à cet appareil. Nous ne demandons ni ton nom ni ton numéro. Ces informations aident seulement à représenter toutes les voix de Guinée. Tu peux ne rien remplir.</div>
         <div>
           <div className="field">Je suis</div>
           <div className="segmented">
@@ -78,7 +82,7 @@ function ProfileForm() {
           </select>
         </label>
         {error && <div className="error">{error}</div>}
-        <button className="btn primary block" disabled={busy} onClick={save}>{busy ? "Enregistrement…" : "Continuer"}</button>
+        <button className="btn primary block" disabled={busy} onClick={save}>{busy ? "Enregistrement…" : editing ? "Enregistrer mon profil" : "Continuer"}</button>
       </div>
     </main>
   );

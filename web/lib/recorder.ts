@@ -118,7 +118,18 @@ export function encodeWav(samples: Float32Array, rate: number): Blob {
   return new Blob([bytes], { type: "audio/wav" });
 }
 
-export type WavAnalysis = { duration: number; peak: number; clippingRatio: number; speechStart: number | null; speechEnd: number | null; bars: number[] };
+export type WavAnalysis = { duration: number; peak: number; clippingRatio: number; speechStart: number | null; speechEnd: number | null; bars: number[]; voiceOk: boolean };
+
+// Détection de voix : mêmes règles que le serveur (backend/app/audio.py) et le mobile (wav.dart).
+// Une trame de 20 ms « porte de la voix » si elle dépasse nettement le bruit de fond (10e centile)
+// et un plancher absolu ; il en faut au moins 0,3 s. Silence, souffle, clic ou ventilateur : refusés.
+const VOICE_FLOOR = 0.015, NOISE_RATIO = 2.5, MIN_VOICED_S = 0.3;
+export function voicedSeconds(levels: number[], frameS: number): number {
+  if (!levels.length) return 0;
+  const sorted = [...levels].sort((a, b) => a - b);
+  const thr = Math.max(VOICE_FLOOR, sorted[Math.floor(0.1 * (sorted.length - 1))] * NOISE_RATIO);
+  return levels.filter((l) => l >= thr).length * frameS;
+}
 
 /** Mesure réelle à partir des échantillons WAV : durée, pic, bornes de parole, forme d'onde réduite. */
 export async function analyzeWav(blob: Blob, nBars = 40): Promise<WavAnalysis> {
@@ -140,11 +151,12 @@ export async function analyzeWav(blob: Blob, nBars = 40): Promise<WavAnalysis> {
     }
     levels.push(Math.sqrt(sum / Math.max(c, 1)));
   }
-  const top = Math.max(...levels, 0);
+  const top = levels.reduce((m, l) => Math.max(m, l), 0);
+  const hasVoice = voicedSeconds(levels, frame / rate) >= MIN_VOICED_S;
   const thr = Math.max(0.01, top * 0.12);
-  const first = levels.findIndex((l) => l >= thr);
+  const first = hasVoice ? levels.findIndex((l) => l >= thr) : -1;
   let last = -1;
-  for (let i = levels.length - 1; i >= 0; i--) if (levels[i] >= thr) { last = i; break; }
+  if (hasVoice) for (let i = levels.length - 1; i >= 0; i--) if (levels[i] >= thr) { last = i; break; }
   const duration = n / rate;
   const per = Math.max(1, Math.floor(levels.length / nBars));
   const bars: number[] = [];
@@ -156,5 +168,6 @@ export async function analyzeWav(blob: Blob, nBars = 40): Promise<WavAnalysis> {
     speechStart: first < 0 ? null : Math.max(0, first * 0.02 - 0.06),
     speechEnd: last < 0 ? null : Math.min(duration, (last + 1) * 0.02 + 0.06),
     bars: bars.slice(0, nBars),
+    voiceOk: hasVoice && first >= 0 && peak >= 0.02,
   };
 }

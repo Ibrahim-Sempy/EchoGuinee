@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:echoguinee/data/wav.dart';
@@ -42,5 +43,43 @@ void main() {
 
   test('fichier non WAV : erreur lisible', () {
     expect(() => analyzeWav(Uint8List.fromList(List.filled(100, 7))), throwsA(isA<WavFormatError>()));
+  });
+
+  group('micro ouvert sans voix : refusé', () {
+    Uint8List pcm(List<double> xs) {
+      final d = ByteData(xs.length * 2);
+      for (var i = 0; i < xs.length; i++) {
+        d.setInt16(i * 2, (xs[i] * 32767).round().clamp(-32768, 32767), Endian.little);
+      }
+      final base = makeTestWav(seconds: xs.length / 16000);
+      final out = Uint8List.fromList(base);
+      out.setRange(44, 44 + xs.length * 2, d.buffer.asUint8List());
+      return out;
+    }
+
+    List<double> noise(int n, double level, int seed) {
+      final r = math.Random(seed);
+      return List.generate(n, (_) => (r.nextDouble() * 2 - 1) * level);
+    }
+
+    test('silence, souffle, ventilateur, clic', () {
+      expect(analyzeWav(pcm(List.filled(48000, 0))).voiceOk, isFalse);
+      expect(analyzeWav(pcm(noise(48000, 0.006, 1))).voiceOk, isFalse);
+      expect(analyzeWav(pcm(noise(48000, 0.08, 2))).voiceOk, isFalse);
+      final click = [...noise(24000, 0.003, 3), for (var i = 0; i < 1600; i++) i.isEven ? 0.6 : -0.6, ...noise(22400, 0.003, 4)];
+      expect(analyzeWav(pcm(click)).voiceOk, isFalse);
+    });
+
+    test('parole avec des pauses sur un fond calme : acceptée', () {
+      final room = noise(48000, 0.004, 5);
+      final xs = List.generate(48000, (i) {
+        final t = i / 16000;
+        final word = [0.5, 1.2, 1.9].any((a) => t >= a && t < a + 0.4);
+        return room[i] + (word ? 0.25 * math.sin(2 * math.pi * 180 * t) * math.sin(math.pi * ((t * 2.5) % 1)) : 0);
+      });
+      final a = analyzeWav(pcm(xs));
+      expect(a.voiceOk, isTrue);
+      expect(a.speechStart, inInclusiveRange(0.4, 0.6));
+    });
   });
 }

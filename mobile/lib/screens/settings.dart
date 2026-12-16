@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../data/api.dart';
 import '../data/session.dart';
@@ -124,6 +125,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Text('Mon identité sur EchoGuinée', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
           const PseudonymTile(),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.badge_outlined, color: navy),
+              title: const Text('Mon profil', style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: const Text('Genre, âge, région : sans compte ni mot de passe'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/profil'),
+            ),
+          ),
           const SizedBox(height: 6),
           Text('Code locuteur : ${s.speakerCode ?? '—'}'),
           const Divider(height: 36),

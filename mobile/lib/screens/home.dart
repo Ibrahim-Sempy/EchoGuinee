@@ -73,6 +73,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: Image.asset('assets/logo-echoguinee.png', height: 34),
         actions: [
           const SyncChip(),
+          IconButton(tooltip: 'Mon profil', onPressed: () => context.push(ref.read(sessionProvider).hasProfile ? '/profil' : '/profil?next=/accueil'), icon: const Icon(Icons.account_circle_outlined)),
           IconButton(tooltip: 'Réglages', onPressed: () => context.push('/reglages'), icon: const Icon(Icons.settings_outlined)),
         ],
       ),
