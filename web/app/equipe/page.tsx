@@ -1,7 +1,7 @@
 "use client";
 // Écran 5 — Tableau de bord : données réelles de la base (aucun chiffre fictif).
 import { useEffect, useState } from "react";
-import { Icon } from "@/components/Icon";
+import { Icon, type IconName } from "@/components/Icon";
 import { SecureAudio, StaffShell } from "@/components/StaffShell";
 import { Badge, fmt } from "@/components/ui";
 import Link from "next/link";
@@ -57,17 +57,18 @@ function Dashboard({ s }: { s: StaffSession }) {
     <>
       <h1>Tableau de bord</h1>
       <p className="muted">Suivi de la collecte et de la validation — données réelles de la plateforme.</p>
+      {/* Cartes compactes : icône, chiffre, libellé ; celles du haut ouvrent la file correspondante. */}
       <div className="kpis" style={{ marginBottom: 0 }}>
-        {staff.has("annotator") && <Link href="/equipe/annoter" className="kpi" style={{ textDecoration: "none", borderColor: stats.pending_annotation ? "var(--orange)" : undefined }}><span>À annoter</span><b>{stats.pending_annotation}</b><span>Ouvrir la file →</span></Link>}
-        {staff.has("validator") && <Link href="/equipe/valider" className="kpi" style={{ textDecoration: "none", borderColor: stats.annotated ? "var(--orange)" : undefined }}><span>À valider</span><b>{stats.annotated}</b><span>Ouvrir la file →</span></Link>}
-        {staff.has("validator") && <Link href="/equipe/textes" className="kpi" style={{ textDecoration: "none", borderColor: stats.texts_proposed ? "var(--orange)" : undefined }}><span>Textes à relire</span><b>{stats.texts_proposed}</b><span>{stats.texts_validated} déjà validés →</span></Link>}
-        {staff.has("admin") && <Link href="/equipe/exports" className="kpi" style={{ textDecoration: "none" }}><span>Prêts à exporter</span><b>{stats.validated}</b><span>Contrôler et exporter →</span></Link>}
+        {staff.has("annotator") && <Kpi href="/equipe/annoter" icon="layers" value={stats.pending_annotation} label="À annoter" hot={stats.pending_annotation > 0} />}
+        {staff.has("validator") && <Kpi href="/equipe/valider" icon="check" value={stats.annotated} label="À valider" hot={stats.annotated > 0} />}
+        {staff.has("validator") && <Kpi href="/equipe/textes" icon="text" value={stats.texts_proposed} label={`Textes à relire · ${stats.texts_validated} validés`} hot={stats.texts_proposed > 0} />}
+        {staff.has("admin") && <Kpi href="/equipe/exports" icon="download" value={stats.validated} label="Prêts à exporter" />}
       </div>
       <div className="kpis">
-        <div className="kpi"><Icon name="mic" className="ico" /><b>{stats.recordings}</b><span>Enregistrements</span></div>
-        <div className="kpi"><Icon name="users" className="ico" /><b>{stats.speakers}</b><span>Locuteurs</span></div>
-        <div className="kpi"><Icon name="check" className="ico" /><b style={{ color: "var(--green)" }}>{stats.validated}</b><span>Validés · {stats.validated_minutes.toLocaleString("fr-FR")} min</span></div>
-        <div className="kpi"><Icon name="globe" className="ico" /><b>{stats.languages_active}</b><span>Langues actives</span></div>
+        <Kpi icon="mic" value={stats.recordings} label="Enregistrements" />
+        <Kpi icon="users" value={stats.speakers} label="Locuteurs" />
+        <Kpi icon="check" value={stats.validated} label={`Validés · ${stats.validated_minutes.toLocaleString("fr-FR")} min`} good />
+        <Kpi icon="globe" value={stats.languages_active} label="Langues actives" />
       </div>
       <div className="grid2 stretch">
         <section className="card">
@@ -143,4 +144,17 @@ function Dashboard({ s }: { s: StaffSession }) {
 
 export default function Page() {
   return <StaffShell>{(s) => <Dashboard s={s} />}</StaffShell>;
+}
+
+function Kpi({ icon, value, label, href, hot, good }: { icon: IconName; value: number; label: string; href?: string; hot?: boolean; good?: boolean }) {
+  const body = (
+    <>
+      <span className="kpi-ico"><Icon name={icon} size={20} /></span>
+      <span className="kpi-txt"><b style={good ? { color: "var(--green)" } : undefined}>{value.toLocaleString("fr-FR")}</b><span>{label}</span></span>
+      {href && <span className="kpi-go" aria-hidden="true">→</span>}
+    </>
+  );
+  return href
+    ? <Link href={href} className={`kpi row${hot ? " hot" : ""}`}>{body}</Link>
+    : <div className="kpi row">{body}</div>;
 }
