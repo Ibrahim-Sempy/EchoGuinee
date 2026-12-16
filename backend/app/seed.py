@@ -26,7 +26,7 @@ LANGUAGES = [
     ("sus", "Soussou", "Sosoxui", True, 2),
     ("emk", "Maninka", "Maninkakan", True, 3),
     ("kss", "Kissi", "Kissi", False, 4),
-    ("gkp", "Kpèlè", "Kpɛlɛ", False, 5),
+    ("gkp", "Guerzé (Kpèlè)", "Kpɛlɛ", True, 5),
     ("lom", "Toma (Loma)", "Lörmàà", False, 6),
 ]
 
@@ -125,6 +125,10 @@ def run(demo: bool = False) -> dict[str, str]:
                 lang = Language(iso_code=iso, name_fr=fr, native_name=native, collection_enabled=open_, sort_order=order)
                 db.add(lang)
                 db.flush()
+            elif iso == "gkp" and lang.name_fr == "Kpèlè":
+                # Mise à niveau unique des bases créées avant : le guerzé est
+                # ouvert à la collecte. Un choix ultérieur de l'admin est respecté.
+                lang.name_fr, lang.collection_enabled = fr, open_
             langs[iso] = lang
         if not db.scalar(select(LanguageVariant).where(LanguageVariant.code == "fuuta-jallon")):
             db.add(LanguageVariant(language_id=langs["fuf"].id, code="fuuta-jallon", name="Pular du Fouta-Djalon"))
