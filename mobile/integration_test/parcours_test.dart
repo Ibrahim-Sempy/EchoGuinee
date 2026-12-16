@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:echoguinee/app.dart';
 import 'package:echoguinee/data/api.dart';
+import 'package:echoguinee/data/captions.dart';
 import 'package:echoguinee/data/recorder.dart';
 import 'package:echoguinee/data/session.dart';
 import 'package:echoguinee/data/sync.dart';
@@ -21,7 +22,25 @@ import 'package:shared_preferences/shared_preferences.dart';
 const apiBase = String.fromEnvironment('ECHO_TEST_API');
 const shotsDir = String.fromEnvironment('SHOTS_DIR');
 
+/// Faux sous-titreur : « entend » bonjour, comme le ferait le téléphone en français.
+class FakeCaptioner implements Captioner {
+  static String? lastLocale;
+  @override
+  Future<bool> init() async => true;
+  @override
+  Future<bool> start(String locale, void Function(String) onText, void Function(String) onError) async {
+    lastLocale = locale;
+    Timer(const Duration(milliseconds: 300), () => onText('bon'));
+    Timer(const Duration(milliseconds: 700), () => onText('bonjour'));
+    return true;
+  }
+
+  @override
+  Future<String> stop() async => 'bonjour';
+}
+
 class TestWavRecorder implements VoiceRecorder {
+  static bool silentNext = false; // simule un micro ouvert sans parler
   String? _path;
   final _levels = StreamController<double>.broadcast();
   Timer? _t;
@@ -41,7 +60,9 @@ class TestWavRecorder implements VoiceRecorder {
   Future<String?> stop() async {
     _t?.cancel();
     final freq = 150 + DateTime.now().millisecond.toDouble();
-    await File(_path!).writeAsBytes(makeTestWav(seconds: 3.4, freq: freq));
+    final silent = silentNext;
+    silentNext = false;
+    await File(_path!).writeAsBytes(makeTestWav(seconds: 3.4, freq: freq, amplitude: silent ? 0 : 0.3));
     return _path;
   }
 
@@ -64,6 +85,7 @@ void main() {
     final container = ProviderContainer(overrides: [
       prefsProvider.overrideWithValue(prefs),
       recorderFactoryProvider.overrideWithValue(TestWavRecorder.new),
+      captionsFactoryProvider.overrideWithValue(FakeCaptioner.new),
     ]);
     addTearDown(container.dispose);
     final db = container.read(dbProvider);
@@ -134,15 +156,49 @@ void main() {
     // 3. Enregistrement guidé, en ligne
     await waitFor(find.textContaining('Phrase 1 sur'));
     await shot('enregistrer');
-    await tap(find.byIcon(Icons.mic_rounded));
-    await waitFor(find.text('Parle maintenant… appuie pour arrêter.'));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1500)));
-    await tester.pump(const Duration(milliseconds: 100));
+    Future<void> recordOnce({int ms = 1500}) async {
+      await tap(find.byIcon(Icons.mic_rounded));
+      await waitFor(find.text('Parle maintenant… appuie pour arrêter.'));
+      await tester.runAsync(() => Future<void>.delayed(Duration(milliseconds: ms)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    // 3a. Micro ouvert sans parler : rien n'est gardé, on demande de recommencer.
+    final before = (await db.select(db.outboxItems).get()).length;
+    TestWavRecorder.silentNext = true;
+    await recordOnce(ms: 600);
+    await tap(find.byIcon(Icons.stop_rounded));
+    await waitFor(find.textContaining('On n’a pas entendu ta voix'));
+    expect((await db.select(db.outboxItems).get()).length, before, reason: 'aucun brouillon gardé sans voix');
+    await shot('sans-voix');
+
+    // 3b. Sous-titres activés, mais téléphone qui ne partage pas le micro : sous-titres coupés, voix protégée.
+    await tap(find.byKey(const ValueKey('captions-on')));
+    await waitFor(find.byKey(const ValueKey('captions-text')));
+    TestWavRecorder.silentNext = true;
+    await recordOnce(ms: 900);
+    await tap(find.byIcon(Icons.stop_rounded));
+    await waitFor(find.textContaining('ne peut pas écrire et enregistrer en même temps'));
+    expect(find.byKey(const ValueKey('captions-on')), findsOneWidget, reason: 'sous-titres coupés');
+
+    // 3c. Sous-titres en direct (français par défaut) : « bonjour » s'écrit pendant que l'on parle.
+    await tap(find.byKey(const ValueKey('captions-on')));
+    await waitFor(find.byKey(const ValueKey('captions-text')));
+    await recordOnce();
+    expect(FakeCaptioner.lastLocale, 'fr_FR');
+    await waitFor(find.text('bonjour'));
     await shot('en-cours');
     await tap(find.byIcon(Icons.stop_rounded));
     await waitFor(find.text('Écoute ton enregistrement'));
     expect(find.text('Voix détectée'), findsOneWidget);
+    expect(find.byKey(const ValueKey('heard')), findsOneWidget);
+    await tap(find.text('Copier dans ma transcription'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.widgetWithText(TextField, 'bonjour'), findsOneWidget);
     await shot('verification');
+    // La suite du parcours suppose une voix sans transcription : on vide le champ (le texte reste un choix de la personne).
+    await tester.enterText(find.widgetWithText(TextField, 'bonjour'), '');
+    await tester.pump();
     await tap(find.text('Envoyer ma contribution'));
     await waitFor(find.text('Merci ! Contribution envoyée.'));
     await shot('envoyee');

@@ -6,6 +6,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   audioplayers_windows
   connectivity_plus
   record_windows
+  speech_to_text_windows
   sqlite3_flutter_libs
 )
 

@@ -219,3 +219,11 @@ pre.code { background: var(--gray); padding: 12px; border-radius: 10px; overflow
 @keyframes eg-shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-10px); } 40% { transform: translateX(9px); } 60% { transform: translateX(-6px); } 80% { transform: translateX(3px); } }
 @keyframes eg-coin { from { transform: translateY(24px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .celebrate, .celebrate .coins span { animation: none; } }
+
+/* Sous-titres en direct pendant l'enregistrement */
+.captions { display: flex; flex-direction: column; gap: 8px; }
+.caption-text { font-size: 20px; font-weight: 700; color: var(--navy, #0B1F3B); min-height: 1.6em; margin: 0; line-height: 1.35; }
+.caption-text em { color: var(--muted, #5B6B7F); font-weight: 600; }
+.captions .row { display: flex; }
+.captions .link { background: none; border: 0; padding: 0; color: var(--orange-dark); text-decoration: underline; cursor: pointer; font: inherit; }
+.captions .link:disabled { opacity: .5; cursor: default; }

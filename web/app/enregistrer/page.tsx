@@ -9,6 +9,7 @@ import { AudioHint, BlobPlayer, TopBar, fmt } from "@/components/ui";
 import { apiFetch, type Prompt } from "@/lib/api";
 import { outbox, syncOutbox, uuid, type OutboxItem, type RecordingMeta } from "@/lib/outbox";
 import { analyzeWav, MAX_S, MIN_S, recordingSupported, startRecording, type RecorderHandle, type WavAnalysis } from "@/lib/recorder";
+import { CAPTION_LANGS, captionPrefs, captionsSupported, startCaptions, type CaptionHandle } from "@/lib/livecaption";
 import { session } from "@/lib/session";
 
 type Mode = RecordingMeta["mode"];
@@ -38,6 +39,25 @@ function Recorder() {
   const timer = useRef<number | null>(null);
   const started = useRef(0);
   const retries = useRef(0); // essais sans voix d'affilée
+  // Sous-titres en direct (français par défaut) : affichage seulement, jamais envoyés sans action de la personne.
+  const caption = useRef<CaptionHandle | null>(null);
+  const [capOn, setCapOn] = useState(false);
+  const [capSupported, setCapSupported] = useState(false);
+  const [capLang, setCapLang] = useState("fr-FR");
+  const [capFinal, setCapFinal] = useState("");
+  const [capInterim, setCapInterim] = useState("");
+  const [capError, setCapError] = useState<string | null>(null);
+  const [heard, setHeard] = useState("");
+  useEffect(() => {
+    setCapSupported(captionsSupported());
+    setCapOn(captionPrefs.enabled);
+    setCapLang(captionPrefs.lang);
+  }, []);
+  const stopCaptions = () => {
+    const t = caption.current?.stop() ?? "";
+    caption.current = null;
+    return t;
+  };
 
   // Pré-requis : langue, fiche locuteur, consentement actif.
   useEffect(() => {
@@ -81,9 +101,11 @@ function Recorder() {
     if (!h) return;
     handle.current = null;
     stopTimers();
+    const said = stopCaptions();
     setPhase("processing");
     try {
       const blob = await h.stop();
+      setHeard((said || capFinal).trim());
       const a = await analyzeWav(blob);
       const okDuration = a.duration >= MIN_S && a.duration <= MAX_S + 0.2;
       if (!a.voiceOk || !okDuration) {
@@ -139,6 +161,14 @@ function Recorder() {
     }
     started.current = Date.now();
     setElapsed(0);
+    setCapFinal("");
+    setCapInterim("");
+    setCapError(null);
+    setHeard("");
+    if (capOn) {
+      caption.current = startCaptions(capLang, (f, i) => { setCapFinal(f); setCapInterim(i); }, setCapError);
+      if (!caption.current) setCapError("Sous-titres indisponibles sur ce navigateur (l’enregistrement continue).");
+    }
     setPhase("recording");
     timer.current = window.setInterval(() => {
       const t = (Date.now() - started.current) / 1000;
@@ -152,6 +182,7 @@ function Recorder() {
   useEffect(() => () => {
     stopTimers();
     handle.current?.cancel();
+    caption.current?.stop();
   }, []);
 
   const discard = async () => {
@@ -239,6 +270,36 @@ function Recorder() {
             </p>
             <p className="small muted center">Une seule phrase, entre {MIN_S} et {MAX_S} secondes. Endroit calme si possible.</p>
             {error && phase === "idle" && <div className="error" role="alert">{error}</div>}
+            <div className="card captions">
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <strong>Sous-titres en direct</strong>
+                {capSupported && capOn && (
+                  <span className="row" style={{ gap: 8, alignItems: "center" }}>
+                    <select aria-label="Langue des sous-titres" value={capLang} disabled={phase === "recording"}
+                      onChange={(e) => { setCapLang(e.target.value); captionPrefs.lang = e.target.value; }}>
+                      {CAPTION_LANGS.map(([v, l]) => <option key={v} value={v}>{l}{v === "fr-FR" ? " (par défaut)" : ""}</option>)}
+                    </select>
+                    <button className="link small" disabled={phase === "recording"} onClick={() => { captionPrefs.enabled = false; setCapOn(false); }}>Désactiver</button>
+                  </span>
+                )}
+              </div>
+              {!capSupported && <p className="small muted">Non disponibles sur ce navigateur : essaie Google Chrome.</p>}
+              {capSupported && !capOn && (
+                <>
+                  <p className="small muted">Pendant que tu parles, tes mots s’écrivent ici (en français par défaut). Le navigateur envoie alors le son à son service de reconnaissance (Google pour Chrome) : c’est pourquoi on te demande d’abord ton accord.</p>
+                  <button className="btn outline" onClick={() => { captionPrefs.enabled = true; setCapOn(true); }}>Activer les sous-titres en français</button>
+                </>
+              )}
+              {capSupported && capOn && (
+                <p className="caption-text" aria-live="polite">
+                  {capFinal || capInterim
+                    ? <>{capFinal} <em>{capInterim}</em></>
+                    : <span className="muted">{phase === "recording" ? "J’écoute…" : "Appuie sur le micro et parle : tes mots s’écriront ici."}</span>}
+                </p>
+              )}
+              {capError && <p className="small" style={{ color: "var(--orange)" }}>{capError}</p>}
+              <p className="small muted">Le pular, le soussou, le maninka, le kissi, le guerzé et le toma ne sont encore reconnus par aucun téléphone : ce sont vos voix qui vont le permettre.</p>
+            </div>
           </>
         )}
 
@@ -255,7 +316,15 @@ function Recorder() {
               <li><Icon name={loudOk ? "check" : "x"} className={loudOk ? "ok" : "ko"} /> {loudOk ? "Pas de saturation" : "Son saturé : éloigne un peu le téléphone"}</li>
               <li><Icon name="check" className="ok" /> Langue : {langName}</li>
             </ul>
-            <details className="card">
+            {heard && (
+              <div className="card">
+                <div className="small muted">Ce que le navigateur a compris ({CAPTION_LANGS.find(([v]) => v === capLang)?.[1] ?? capLang}, automatique)</div>
+                <p className="caption-text">{heard}</p>
+                <button className="btn outline" onClick={() => setTranscription(heard)}>Copier dans ma transcription</button>
+                <p className="small muted">Utile seulement si tu as parlé dans cette langue. Rien n’est envoyé sans ton accord.</p>
+              </div>
+            )}
+            <details className="card" open={!!transcription}>
               <summary style={{ fontWeight: 700, cursor: "pointer" }}>Je sais écrire ma langue (facultatif)</summary>
               <label className="field" style={{ marginTop: 10 }}>
                 Écris exactement ce que tu as dit
