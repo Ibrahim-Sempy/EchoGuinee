@@ -50,6 +50,10 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
   @override
   void initState() {
     super.initState();
+    // Le score est gardé sur le téléphone : il ne repart pas de zéro à chaque ouverture du quiz.
+    final prefs = ref.read(prefsProvider);
+    ok = prefs.getInt('quiz_ok') ?? 0;
+    total = prefs.getInt('quiz_total') ?? 0;
     player.onPlayerComplete.listen((_) {
       if (mounted) setState(() => playing = false);
     });
@@ -286,6 +290,9 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
       if (m['wallet'] != null) wallet = m['wallet'] as int;
       fx = true;
     });
+    final prefs = ref.read(prefsProvider);
+    await prefs.setInt('quiz_ok', ok);
+    await prefs.setInt('quiz_total', total);
     final id = ++fxId;
     Future<void>.delayed(const Duration(milliseconds: 2200), () {
       if (mounted && id == fxId) setState(() => fx = false);
