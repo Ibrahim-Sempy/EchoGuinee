@@ -288,3 +288,23 @@ def test_export_include_review_marks_a_revoir(client):
         return {r["phrase_fr"]: r["statut"] for r in csv.DictReader(io.StringIO(z.read("donnees.csv").decode("utf-8")))}
     assert "Il pleut." not in statuts(False)
     assert statuts(True)["Il pleut."] == "à revoir"
+
+
+def test_staff_password_change_closes_other_sessions(client):
+    admin = _admin(client)
+    _staff(client, admin, "motdepasse1", ["validator"])
+    old = client.post("/api/v1/auth/login", json={"username": "motdepasse1", "password": "motdepasse-solide"}).json()["token"]
+    other = client.post("/api/v1/auth/login", json={"username": "motdepasse1", "password": "motdepasse-solide"}).json()["token"]
+    url = "/api/v1/auth/me/password"
+    assert client.put(url, json={"current_password": "faux-mot-de-passe", "new_password": "nouveau-solide-1"}, headers=auth(old)).status_code == 400
+    assert client.put(url, json={"current_password": "motdepasse-solide", "new_password": "court"}, headers=auth(old)).status_code == 422
+    r = client.put(url, json={"current_password": "motdepasse-solide", "new_password": "nouveau-solide-1"}, headers=auth(old))
+    assert r.status_code == 200, r.text
+    new = r.json()["token"]
+    assert client.get("/api/v1/auth/me", headers=auth(new)).status_code == 200
+    assert client.get("/api/v1/auth/me", headers=auth(other)).status_code == 401  # autres sessions fermées
+    assert client.post("/api/v1/auth/login", json={"username": "motdepasse1", "password": "motdepasse-solide"}).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"username": "motdepasse1", "password": "nouveau-solide-1"}).status_code == 200
+    # Un contributeur n'a pas de mot de passe (pas de compte) : refusé.
+    dev = client.post("/api/v1/auth/device", json={}).json()["token"]
+    assert client.put(url, json={"current_password": "x", "new_password": "nouveau-solide-1"}, headers=auth(dev)).status_code == 403

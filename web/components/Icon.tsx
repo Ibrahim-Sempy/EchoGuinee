@@ -32,6 +32,10 @@ const PATHS: Record<string, string> = {
   basket: "M4 9h16l-1.5 10h-13L4 9Zm4 0 3-5m5 5-3-5",
   x: "M6 6l12 12M18 6 6 18",
   lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 4 4",
+  bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2Zm4 4h4",
+  chevron: "M6 9l6 6 6-6",
+  help: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-2.5-11.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14m0 3h.01",
 };
 
 export type IconName = keyof typeof PATHS;

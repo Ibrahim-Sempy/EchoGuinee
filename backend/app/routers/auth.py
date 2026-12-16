@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 from .. import schemas
 from ..config import get_settings
 from ..db import get_db
-from ..models import PseudonymChange, User, UserRole
-from ..security import current_user, issue_token, verify_password
+from ..models import AuthToken, PseudonymChange, User, UserRole
+from ..security import current_user, hash_password, issue_token, verify_password
 from ..services import check_pseudonym, new_pseudonym, user_out
 
 router = APIRouter(prefix="/auth", tags=["Authentification"])
@@ -33,6 +33,30 @@ def login(body: schemas.LoginIn, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.username == body.username))
     if not user or not user.is_active or not verify_password(body.password, user.password_hash):
         raise HTTPException(401, "Identifiant ou mot de passe incorrect.")
+    token = issue_token(db, user, "staff", timedelta(hours=get_settings().token_ttl_hours_staff))
+    db.commit()
+    return schemas.TokenOut(token=token, user=user_out(db, user))
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=10, max_length=128)
+
+
+@router.put("/me/password", response_model=schemas.TokenOut,
+            summary="Équipe : changer mon mot de passe (les autres sessions sont fermées)")
+def change_password(body: PasswordChangeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not user.username:
+        raise HTTPException(403, "Les contributeurs n'ont pas de mot de passe : leur profil est lié à l'appareil.")
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(400, "Mot de passe actuel incorrect.")
+    if body.new_password == body.current_password:
+        raise HTTPException(400, "Le nouveau mot de passe doit être différent de l'actuel.")
+    user.password_hash = hash_password(body.new_password)
+    now = datetime.now(timezone.utc)
+    for tok in db.scalars(select(AuthToken).where(AuthToken.user_id == user.id, AuthToken.kind == "staff",
+                                                   AuthToken.revoked_at.is_(None))):
+        tok.revoked_at = now
     token = issue_token(db, user, "staff", timedelta(hours=get_settings().token_ttl_hours_staff))
     db.commit()
     return schemas.TokenOut(token=token, user=user_out(db, user))
