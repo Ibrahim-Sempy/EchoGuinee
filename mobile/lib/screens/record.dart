@@ -672,7 +672,7 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
               style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(56)),
               onPressed: () => context.go('/accueil'),
               icon: const Icon(Icons.home_rounded),
-              label: const Text('Retour à l’accueil'),
+              label: const Text('Accueil'),
             ),
           ),
           const SizedBox(width: 10),

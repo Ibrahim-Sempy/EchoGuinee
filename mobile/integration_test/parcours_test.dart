@@ -100,6 +100,10 @@ void main() {
     var n = 0;
     Future<void> shot(String name) async {
       if (shotsDir.isEmpty) return;
+      // Capture propre : on ferme les bandeaux de notification (« Pseudonyme enregistré »…).
+      for (final m in tester.stateList<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))) {
+        m.removeCurrentSnackBar();
+      }
       await tester.pump(const Duration(milliseconds: 300));
       await tester.runAsync(() async {
         final b = shotKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
