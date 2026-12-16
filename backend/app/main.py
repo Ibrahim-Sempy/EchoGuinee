@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
 from .db import Base, engine
-from .routers import admin, auth, catalog, community, contributions, manage, partner, review
+from .routers import admin, auth, catalog, community, contributions, manage, partner, phrases, review
 
 
 @asynccontextmanager
@@ -36,7 +36,7 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "X-API-Key"],
     )
     for r in (auth.router, catalog.router, contributions.router, review.router, community.router,
-              admin.router, manage.router, partner.router):
+              admin.router, manage.router, phrases.router, partner.router):
         app.include_router(r, prefix="/api/v1")
 
     @app.get("/health", tags=["Système"])

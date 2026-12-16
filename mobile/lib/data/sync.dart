@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -73,7 +74,17 @@ class SyncService {
         if (path == null || !File(path).existsSync()) {
           throw ApiException(422, 'Fichier audio introuvable sur l’appareil.');
         }
-        final res = await api.uploadRecording(jsonDecode(item.metaJson) as Map<String, dynamic>, path);
+        final meta = jsonDecode(item.metaJson) as Map<String, dynamic>;
+        final expected = meta.remove('_localSha256');
+        if (meta['id'] != item.id || meta['consent_id'] != s.consentId || s.consentId == null) {
+          throw ApiException(422, 'Prise ou consentement différent de la session active.');
+        }
+        final bytes = await File(path).readAsBytes();
+        if (expected != null && sha256.convert(bytes).toString() != expected) {
+          throw ApiException(422, 'La prise a changé. Enregistrez une nouvelle réponse.');
+        }
+        if (session().token != s.token || session().consentId != s.consentId) break;
+        final res = await api.uploadRecording(meta, path, verifiedBytes: bytes);
         await db.patch(item.id, OutboxItemsCompanion(
           status: const Value('sent'),
           serverCode: Value(res['code'] as String?),
@@ -88,6 +99,9 @@ class SyncService {
         }
         r.sent++;
         _setLink(Link.ok);
+      } on FileSystemException {
+        await db.patch(item.id, const OutboxItemsCompanion(status: Value('failed'), error: Value('Prise illisible.')));
+        r.failed++;
       } on ApiException catch (e) {
         if (e.definitive) {
           await db.patch(item.id, OutboxItemsCompanion(status: const Value('failed'), error: Value(e.message)));

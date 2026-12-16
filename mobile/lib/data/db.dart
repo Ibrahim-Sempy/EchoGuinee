@@ -1,6 +1,9 @@
 // Base locale de l'appareil (Drift / SQLite) : la « boîte d'envoi » des contributions.
 // Chaque enregistrement est écrit ici AVANT toute tentative d'envoi : rien n'est perdu si le réseau
 // coupe ou si l'application se ferme. L'identifiant (UUID client) rend l'envoi idempotent côté serveur.
+import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
@@ -44,7 +47,15 @@ class AppDb extends _$AppDb {
   Future<OutboxItem?> byId(String id) =>
       (select(outboxItems)..where((t) => t.id.equals(id))).getSingleOrNull();
 
-  Future<void> upsert(OutboxItemsCompanion row) => into(outboxItems).insertOnConflictUpdate(row);
+  Future<void> upsert(OutboxItemsCompanion row) async {
+    final path = row.audioPath.value;
+    if (path != null && row.metaJson.present && await File(path).exists()) {
+      final meta = jsonDecode(row.metaJson.value) as Map<String, dynamic>;
+      meta['_localSha256'] = (await sha256.bind(File(path).openRead()).first).toString();
+      row = row.copyWith(metaJson: Value(jsonEncode(meta)));
+    }
+    await into(outboxItems).insertOnConflictUpdate(row);
+  }
 
   Future<void> patch(String id, OutboxItemsCompanion changes) =>
       (update(outboxItems)..where((t) => t.id.equals(id)))

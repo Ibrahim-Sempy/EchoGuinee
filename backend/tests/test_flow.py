@@ -112,6 +112,14 @@ def test_full_mvp_flow(client):
     rw = client.get("/api/v1/me/rewards", headers=auth(tok)).json()
     assert rw["xp_confirmed"] > 0 and rw["xp_pending"] == 0
 
+    phrase = {"language": "fuf", "text": "Mi yidi soodude pass internet 2 Go. " * 2}
+    route = "/api/v1/review/compose"
+    assert client.post(route, json=phrase, headers=auth(tok)).status_code == 403
+    preview = client.post(route, json=phrase, headers=auth(val))
+    assert preview.status_code == 200 and preview.content.startswith(b"RIFF")
+    assert preview.headers["x-echo-segments"] == "2"
+    assert client.post(route, json={**phrase, "text": "absent"}, headers=auth(val)).status_code == 404
+
     # Contrôle de conformité puis export
     rep = client.post("/api/v1/admin/exports/check", json={"purpose": "research"}, headers=auth(admin)).json()
     assert rep["conforme"] and rep["included"] >= 1
@@ -132,6 +140,8 @@ def test_full_mvp_flow(client):
     assert row["fichier"] == f"audios/{row['id_son']}.wav" and row["phrase_fr"]
     assert len(row["debut_s"].split(".")[1]) == 2 and float(row["debut_s"]) < float(row["fin_s"])
     assert zf.read(row["fichier"]) == wav
+    links = [json.loads(line) for line in zf.read("traductions.jsonl").splitlines()]
+    assert any(link["id_son"] == row["id_son"] and link["transcription_locale"].startswith("Mi yidi") for link in links)
     assert not any("consent" in n and n.endswith(".pdf") for n in zf.namelist())
 
     # API partenaire
@@ -152,6 +162,7 @@ def test_full_mvp_flow(client):
     p = client.get("/api/v1/partner/v1/intents/ACHAT_PASS_INTERNET/expressions?lang=fuf",
                    headers={"X-API-Key": key}).json()
     assert all(not e["text"] or not e["text"].startswith("Mi yidi") for e in p["expressions"])
+    assert client.post(route, json=phrase, headers=auth(val)).status_code == 404
     # Plus d'upload avec un consentement retiré
     assert _upload(client, tok, consent["id"], make_test_wav(3.0, freq=300)).status_code == 403
 
