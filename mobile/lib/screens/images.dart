@@ -144,7 +144,9 @@ class _ImagesScreenState extends ConsumerState<ImagesScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () => context.push('/textes?kind=image_description&image=${img!['id']}'),
+                      onPressed: () => context.push(_objet(p) != null
+                          ? '/textes?kind=translation&source=${Uri.encodeQueryComponent(_objet(p)!)}'
+                          : '/textes?kind=image_description&image=${img!['id']}'),
                       icon: const Icon(Icons.edit_outlined),
                       label: const Text('Répondre par écrit'),
                     ),
@@ -154,6 +156,9 @@ class _ImagesScreenState extends ConsumerState<ImagesScreen> {
             ]),
     );
   }
+
+  // Consigne « nommer un objet » : le mot français à traduire (sinon, consigne de description).
+  String? _objet(Map<String, dynamic> p) => (p['params'] is Map ? (p['params'] as Map)['objet_fr'] : null) as String?;
 
   Widget _page(Session s, Map<String, dynamic> p) {
     final img = (p['image'] as Map).cast<String, dynamic>();
@@ -166,7 +171,7 @@ class _ImagesScreenState extends ConsumerState<ImagesScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${img['concept'] ?? 'Consigne'}'.toUpperCase(),
+              Text(_objet(p) != null ? 'NOMME L’OBJET DANS TA LANGUE' : '${img['concept'] ?? 'Consigne'}'.toUpperCase(),
                   style: const TextStyle(color: muted, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: .5)),
               const SizedBox(height: 4),
               Text('${p['text_ref']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: navy)),

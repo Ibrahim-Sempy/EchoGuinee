@@ -25,8 +25,9 @@ const _kinds = [
 ];
 
 class TextsScreen extends ConsumerStatefulWidget {
-  const TextsScreen({super.key, this.kind, this.imageId});
+  const TextsScreen({super.key, this.kind, this.imageId, this.sourceText});
   final String? kind;
+  final String? sourceText; // mot français à traduire (objet d'une image)
   final int? imageId;
 
   @override
@@ -36,7 +37,7 @@ class TextsScreen extends ConsumerStatefulWidget {
 class _TextsScreenState extends ConsumerState<TextsScreen> {
   late String kind = widget.kind ?? 'word';
   final text = TextEditingController();
-  final source = TextEditingController();
+  late final source = TextEditingController(text: widget.sourceText ?? '');
   String? msg;
   bool ok = true;
   bool busy = false;

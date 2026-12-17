@@ -248,3 +248,13 @@ def test_old_codes_are_renumbered_to_official_format(client):
         assert renumber_official_codes(db) == {"E": 0, "L": 0}  # idempotent : rien ne bouge
         assert {r.code for r in db.scalars(select(Recording)).unique()} == before
         assert len({s.code for s in db.scalars(select(Speaker))}) == db.query(Speaker).count()
+
+
+def test_images_alternate_describe_and_name_object(client):
+    """Chaque image : d'abord « décris », puis « comment dit-on <objet> » (traduction d'un mot français)."""
+    ps = client.get("/api/v1/prompts?kind=image").json()
+    assert len(ps) == 2 * len({p["image"]["id"] for p in ps})
+    for describe, name in zip(ps[::2], ps[1::2]):
+        assert describe["image"]["id"] == name["image"]["id"] and not describe["params"].get("objet_fr")
+        assert name["params"]["objet_fr"] and name["params"]["objet_fr"] in name["text_ref"]
+        assert name["domain"] == describe["domain"]

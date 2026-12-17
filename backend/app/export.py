@@ -68,7 +68,9 @@ def _value(source: str, rec: Recording, variant: LanguageVariant | None, audio_d
         "speaker.region": sp.region,
         "prompt.domain": rec.prompt.domain if rec.prompt else None,
         # Phrase de référence en français lue par la personne (mode guidé uniquement : c'est bien ce qu'elle a dit).
-        "prompt.sentence_fr": rec.prompt.text_ref if rec.prompt and rec.prompt.kind == "sentence" else None,
+        "prompt.sentence_fr": (rec.prompt.text_ref if rec.prompt and rec.prompt.kind == "sentence"
+                               else (rec.prompt.params or {}).get("objet_fr") if rec.prompt and rec.prompt.kind == "image"
+                               else None),
         "consent.id": str(rec.consent_id),
     }
     if source not in table:

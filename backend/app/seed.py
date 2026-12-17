@@ -18,6 +18,16 @@ from .db import Base, SessionLocal, engine
 from .models import ConsentDocument, Intent, Language, LanguageVariant, MediaImage, Prompt, User, UserRole
 from .security import hash_password
 from .scenes import SCENES
+
+# Un objet bien visible par image, à nommer dans sa langue : donne des paires mot français ↔ voix.
+OBJETS = {
+    "images/marche.svg": "le riz", "images/telephone.svg": "le téléphone", "images/ecole.svg": "le tableau",
+    "images/sante.svg": "le médicament", "images/gare.svg": "le minibus", "images/cuisine.svg": "la marmite",
+    "images/champ.svg": "la houe", "images/peche.svg": "la pirogue", "images/pluie.svg": "le parapluie",
+    "images/football.svg": "le ballon", "images/repas.svg": "le plat", "images/puits.svg": "le bidon",
+    "images/kiosque.svg": "le crédit téléphonique", "images/moto.svg": "la moto", "images/couture.svg": "la machine à coudre",
+    "images/fete.svg": "le djembé",
+}
 from .storage import get_storage
 
 # (iso, nom FR, nom natif, collecte ouverte, ordre)
@@ -149,15 +159,19 @@ def run(demo: bool = False) -> dict[str, str]:
                               intent_id=intents[intent].id, params=params))
         market = _ensure_image(db, "images/marche.svg", "marché", "Étal de marché : riz, tomates, fruits", IMAGE_MARKET)
         phone = _ensure_image(db, "images/telephone.svg", "téléphone", "Une personne consulte son téléphone", IMAGE_PHONE)
-        for img, text in ((market, "Décris ce que tu vois au marché."),
-                          (phone, "Décris ce que fait cette personne.")):
-            if not db.scalar(select(Prompt).where(Prompt.image_id == img.id)):
-                db.add(Prompt(kind="image", domain="quotidien", text_ref=text, image_id=img.id, params={}))
+        scenes = [(market, "Décris ce que tu vois au marché.", "quotidien", "images/marche.svg"),
+                  (phone, "Décris ce que fait cette personne.", "quotidien", "images/telephone.svg")]
         # Scènes supplémentaires du quotidien (app/scenes.py)
         for key, concept, alt, text, domain, svg in SCENES:
-            img = _ensure_image(db, key, concept, alt, svg)
-            if not db.scalar(select(Prompt).where(Prompt.image_id == img.id)):
+            scenes.append((_ensure_image(db, key, concept, alt, svg), text, domain, key))
+        for img, text, domain, key in scenes:
+            if not db.scalar(select(Prompt).where(Prompt.image_id == img.id, Prompt.text_ref == text)):
                 db.add(Prompt(kind="image", domain=domain, text_ref=text, image_id=img.id, params={}))
+            # Juste après la description : nommer un objet de l'image (traduction d'un mot français)
+            objet = OBJETS.get(key)
+            name = f"Comment dit-on « {objet} » dans ta langue ?" if objet else None
+            if name and not db.scalar(select(Prompt).where(Prompt.image_id == img.id, Prompt.text_ref == name)):
+                db.add(Prompt(kind="image", domain=domain, text_ref=name, image_id=img.id, params={"objet_fr": objet}))
 
         if not db.scalar(select(ConsentDocument).where(ConsentDocument.version == "1.0")):
             db.add(ConsentDocument(version="1.0", title="Ta voix, tes droits", body=CONSENT_V1, is_current=True))

@@ -39,7 +39,8 @@ def prompt_out(p: Prompt) -> schemas.PromptOut:
 @router.get("/prompts", response_model=list[schemas.PromptOut], summary="Consignes d'élicitation")
 def prompts(kind: str | None = None, domain: str | None = None, limit: int = Query(50, le=200),
             db: Session = Depends(get_db)):
-    q = select(Prompt).where(Prompt.is_active.is_(True)).order_by(Prompt.id).limit(limit)
+    order = (Prompt.image_id, Prompt.id) if kind == "image" else (Prompt.id,)  # image : décrire puis nommer l'objet
+    q = select(Prompt).where(Prompt.is_active.is_(True)).order_by(*order).limit(limit)
     if kind:
         q = q.where(Prompt.kind == kind)
     if domain:

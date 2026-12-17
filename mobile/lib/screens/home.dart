@@ -4,9 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/api.dart';
+import '../data/challenges.dart';
+import '../data/db.dart';
 import '../data/guide.dart';
 import '../data/images.dart';
 import '../data/session.dart';
+import '../data/sync.dart';
 import '../ui/pseudonym.dart';
 import '../ui/say.dart';
 import '../ui/tabs.dart';
@@ -55,8 +58,50 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ref.read(voiceGuideProvider).prefetch(guideKeys);
   }
 
-  List<Map<String, dynamic>> _images(SessionNotifier n) =>
-      [for (final p in n.cached('prompts.image')) if (p is Map && p['image'] is Map) (p['image'] as Map).cast<String, dynamic>()];
+  // Une vignette par image (chaque image a deux consignes : décrire, puis nommer un objet) ;
+  // 'at' = position de sa première consigne dans l'écran Images.
+  List<Map<String, dynamic>> _images(SessionNotifier n) {
+    final seen = <Object?>{};
+    final out = <Map<String, dynamic>>[];
+    var k = 0;
+    for (final p in n.cached('prompts.image')) {
+      if (p is! Map || p['image'] is! Map) continue;
+      final im = (p['image'] as Map).cast<String, dynamic>();
+      if (seen.add(im['id'])) out.add({...im, 'at': k});
+      k++;
+    }
+    return out;
+  }
+
+  // Défi du jour : 3 consignes différentes enregistrées aujourd'hui, dans sa langue (compté sur le téléphone).
+  static const dailyGoal = 3;
+  Widget _dailyCard(Session s) {
+    final items = ref.watch(outboxProvider).value ?? const <OutboxItem>[];
+    final done = dailyChallenges(items, DateTime.now(), s.consentId!, s.lang!).clamp(0, dailyGoal);
+    final ok = done >= dailyGoal;
+    return Semantics(
+      label: 'Défi du jour : $done sur $dailyGoal',
+      child: Container(
+        key: const ValueKey('home-daily'),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(color: ok ? const Color(0xFFE6F4EA) : light, borderRadius: BorderRadius.circular(14)),
+        child: Row(children: [
+          Icon(ok ? Icons.emoji_events_rounded : Icons.local_fire_department_rounded, color: orange, size: 30),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(ok ? 'Défi du jour réussi !' : 'Défi du jour : $dailyGoal phrases',
+                style: const TextStyle(fontWeight: FontWeight.w800, color: navy)),
+          ),
+          for (var i = 0; i < dailyGoal; i++)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Icon(i < done ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                  color: i < done ? orange : muted, size: 26),
+            ),
+        ]),
+      ),
+    );
+  }
 
   Future<void> _loadProgress() async {
     final s = ref.read(sessionProvider);
@@ -144,6 +189,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ]),
             if (progress != null) ...[const SizedBox(height: 12), _progressCard(progress!)],
+            if (s.canRecord) ...[const SizedBox(height: 12), _dailyCard(s)],
             const SizedBox(height: 18),
             // Le geste central : un très gros micro, reconnaissable sans lire (le micro et son mot : un seul bouton).
             Center(
@@ -200,7 +246,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             if (images.isNotEmpty) ...[
               const SizedBox(height: 18),
               Row(children: [
-                Expanded(child: Text('${images.length} scènes à décrire', style: Theme.of(context).textTheme.titleMedium)),
+                Expanded(child: Text('${images.length} images à décrire et à nommer', style: Theme.of(context).textTheme.titleMedium)),
                 TextButton(onPressed: () => context.push('/images'), child: const Text('Tout voir')),
               ]),
               const SizedBox(height: 6),
@@ -214,7 +260,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     button: true,
                     label: 'Décrire : ${images[k]['concept'] ?? ''}',
                     child: GestureDetector(
-                      onTap: () => context.push('/images?i=$k'),
+                      onTap: () => context.push('/images?i=${images[k]['at'] ?? k}'),
                       child: Container(
                         width: 140,
                         decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: line)),

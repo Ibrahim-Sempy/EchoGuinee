@@ -45,6 +45,28 @@ class _GamesScreenState extends ConsumerState<GamesScreen> {
         padding: const EdgeInsets.all(20),
         children: [
           if (prompts.isEmpty) const Notice('Chargement des missions… Hors connexion, ouvre d’abord l’application une fois avec Internet.'),
+          Card(
+            child: InkWell(
+              key: const ValueKey('games-pairs'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => context.push('/paires'),
+              child: const Padding(
+                padding: EdgeInsets.all(16),
+                child: Row(children: [
+                  CircleAvatar(backgroundColor: light, child: Icon(Icons.grid_view_rounded, color: orange)),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Jeu des paires', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: navy)),
+                      Text('Retrouve les images, seul ou à deux, puis dis leur nom dans ta langue.', style: TextStyle(color: muted)),
+                    ]),
+                  ),
+                  Icon(Icons.play_circle_fill_rounded, color: orange, size: 40),
+                ]),
+              ),
+            ),
+          ),
+          sectionGap,
           _Mission(
             icon: Icons.smartphone,
             title: 'Mon téléphone',
