@@ -81,21 +81,36 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       error = null;
     });
     final n = ref.read(sessionProvider.notifier);
+    final body = {
+      'gender': gender.isEmpty ? null : gender,
+      'age_band': age.isEmpty ? null : age,
+      'region': region.isEmpty ? null : region,
+      'mother_language': ref.read(sessionProvider).lang,
+    };
+    var kept = false; // gardé sur le téléphone, envoyé au retour du réseau
     try {
-      await n.ensureDevice();
-      final s = ref.read(sessionProvider);
-      final sp = (await s.api().send('PUT', '/me/speaker', {
-        'gender': gender.isEmpty ? null : gender,
-        'age_band': age.isEmpty ? null : age,
-        'region': region.isEmpty ? null : region,
-        'mother_language': s.lang,
-      }) as Map)
-          .cast<String, dynamic>();
-      await n.cacheObj('speaker', sp);
-      await n.setSpeaker(sp['code'] as String);
+      if (ref.read(sessionProvider).pendingSpeaker) {
+        await n.saveSpeakerOffline(body); // déjà en attente : on met à jour la version gardée
+        kept = true;
+      } else {
+        try {
+          await n.ensureDevice();
+          final sp = (await ref.read(sessionProvider).api().send('PUT', '/me/speaker', body) as Map).cast<String, dynamic>();
+          await n.cacheObj('speaker', sp);
+          await n.setSpeaker(sp['code'] as String);
+        } on ApiException catch (e) {
+          if (e.status != 0) rethrow;
+          await n.saveSpeakerOffline(body); // pas de réseau : rien n'est bloqué
+          kept = true;
+        }
+      }
       if (!mounted) return;
+      if (kept) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Fiche gardée sur le téléphone : elle sera envoyée quand le réseau revient.')));
+      }
       if (editing) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profil enregistré.')));
+        if (!kept) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profil enregistré.')));
         if (widget.next == null && context.canPop()) {
           context.pop();
         } else {
@@ -105,11 +120,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         context.go(widget.next ?? '/consentement');
       }
     } on ApiException catch (e) {
-      setState(() => error = e.status == 0
-          ? (editing
-              ? 'Hors connexion : ton profil n’a pas changé. Réessaie quand le réseau revient.'
-              : 'Il faut une connexion pour créer ton profil (une seule fois). ${e.message}')
-          : e.message);
+      setState(() => error = e.message);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -232,7 +243,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             sectionGap,
             Text('Mes données', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 6),
-            Text('Code locuteur : ${s.speakerCode ?? '—'}', style: const TextStyle(color: muted)),
+            Text('Code locuteur : ${s.speakerCode ?? (s.pendingSpeaker ? 'attribué au retour du réseau' : '—')}',
+                style: const TextStyle(color: muted)),
             const SizedBox(height: 4),
             const Text(
               'Pour retirer ton accord et supprimer tes voix, utilise ton code de retrait dans les réglages. '

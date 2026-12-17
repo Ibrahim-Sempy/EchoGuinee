@@ -1,8 +1,11 @@
 // Consentement éclairé, granulaire (usages au choix) et traçable (version du texte, code de retrait).
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:uuid/uuid.dart';
 
 import '../data/api.dart';
 import '../data/session.dart';
@@ -24,6 +27,9 @@ class ConsentScreen extends ConsumerStatefulWidget {
   ConsumerState<ConsentScreen> createState() => _ConsentScreenState();
 }
 
+/// Publication ouverte sous CC BY 4.0 : toujours une case à part, jamais cochée d'avance.
+const publicUse = 'public_cc_by';
+
 class _ConsentScreenState extends ConsumerState<ConsentScreen> {
   Map<String, dynamic>? doc;
   String? error;
@@ -37,14 +43,26 @@ class _ConsentScreenState extends ConsumerState<ConsentScreen> {
     _load();
   }
 
+  bool offline = false; // accord gardé sur le téléphone, envoyé au retour du réseau
+
   Future<void> _load() async {
     setState(() => error = null);
+    final n = ref.read(sessionProvider.notifier);
     try {
-      final d = await ref.read(sessionProvider).api().get('/consent/current');
-      if (mounted) setState(() => doc = (d as Map).cast<String, dynamic>());
+      final d = (await ref.read(sessionProvider).api().get('/consent/current') as Map).cast<String, dynamic>();
+      await n.cacheObj('consent.doc', d);
+      if (mounted) setState(() => doc = d);
     } on ApiException catch (e) {
-      if (mounted) setState(() => error = 'Connexion nécessaire pour lire le consentement. ${e.message}');
+      // Hors connexion : le texte gardé sur le téléphone (embarqué dans l'application ou déjà reçu).
+      final kept = n.cachedObj('consent.doc');
+      if (mounted) setState(() => kept != null ? doc = kept : error = 'Texte du consentement indisponible. ${e.message}');
     }
+  }
+
+  /// Code de retrait créé sur le téléphone (même format que le serveur), pour fonctionner sans réseau.
+  static String _newCode() {
+    final r = Random.secure();
+    return List.generate(3, (_) => r.nextInt(10000).toString().padLeft(4, '0')).join('-');
   }
 
   Future<void> _accept() async {
@@ -52,17 +70,32 @@ class _ConsentScreenState extends ConsumerState<ConsentScreen> {
       busy = true;
       error = null;
     });
+    final n = ref.read(sessionProvider.notifier);
+    // Identifiant et code créés ici : le même accord peut être envoyé maintenant ou plus tard, sans doublon.
+    final body = <String, dynamic>{
+      'id': const Uuid().v4(),
+      'document_version': doc!['version'],
+      'uses': uses.toList(),
+      'adult_confirmed': adult,
+      'method': 'checkbox',
+      'client': 'mobile',
+      'withdrawal_code': _newCode(),
+      'client_granted_at': DateTime.now().toUtc().toIso8601String(),
+    };
     try {
-      final c = await ref.read(sessionProvider).api().send('POST', '/consents', {
-        'document_version': doc!['version'],
-        'uses': uses.toList(),
-        'adult_confirmed': adult,
-        'method': 'checkbox',
-        'client': 'mobile',
-      });
-      await ref.read(sessionProvider.notifier).setConsent(c['id'] as String, (c['uses'] as List).cast<String>());
-      setState(() => withdrawalCode = c['withdrawal_code'] as String?);
+      if (ref.read(sessionProvider).pendingSpeaker) throw ApiException(0, 'fiche pas encore envoyée');
+      final c = await ref.read(sessionProvider).api().send('POST', '/consents', body);
+      await n.setConsent(c['id'] as String, (c['uses'] as List).cast<String>());
+      setState(() => withdrawalCode = body['withdrawal_code'] as String);
     } on ApiException catch (e) {
+      if (e.status == 0) {
+        await n.saveConsentOffline({...body, 'given_offline': true});
+        setState(() {
+          offline = true;
+          withdrawalCode = body['withdrawal_code'] as String;
+        });
+        return;
+      }
       setState(() => error = e.message);
     } finally {
       if (mounted) setState(() => busy = false);
@@ -72,7 +105,8 @@ class _ConsentScreenState extends ConsumerState<ConsentScreen> {
   @override
   Widget build(BuildContext context) {
     if (withdrawalCode != null) return _codeView(context);
-    final can = doc != null && voluntary && adult && uses.isNotEmpty && !busy;
+    // Au moins un usage de base ; la publication ouverte (CC BY 4.0) ne suffit pas seule et reste facultative.
+    final can = doc != null && voluntary && adult && uses.any((u) => u != publicUse) && !busy;
     return Scaffold(
       appBar: AppBar(title: const Text('Ton accord')),
       body: ListView(
@@ -111,6 +145,12 @@ class _ConsentScreenState extends ConsumerState<ConsentScreen> {
             Text('Ma voix peut servir à :', style: Theme.of(context).textTheme.titleMedium),
             for (final (k, l) in _uses)
               _check(l, uses.contains(k), (v) => setState(() => v ? uses.add(k) : uses.remove(k))),
+            const SizedBox(height: 8),
+            Text('Publication ouverte (facultatif)', style: Theme.of(context).textTheme.titleMedium),
+            _check('J’accepte que mes voix validées soient publiées pour tout le monde, sous licence CC BY 4.0.',
+                uses.contains(publicUse), (v) => setState(() => v ? uses.add(publicUse) : uses.remove(publicUse))),
+            const Text('Sans cette case, ta voix n’est jamais redistribuée publiquement. Une copie publiée ne peut plus être rappelée.',
+                style: TextStyle(color: muted, fontSize: 13)),
             const SizedBox(height: 6),
             const Text('Tu peux retirer ton accord à tout moment avec ton code de retrait : tes enregistrements seront alors supprimés.',
                 style: TextStyle(color: muted, fontSize: 13)),
@@ -142,6 +182,11 @@ class _ConsentScreenState extends ConsumerState<ConsentScreen> {
           const SizedBox(height: 8),
           const Text('Il te permet de retirer ton accord. Il ne sera plus affiché : fais-le noter par un proche ou prends une photo de l’écran.',
               textAlign: TextAlign.center, style: TextStyle(color: muted)),
+          if (offline) ...[
+            const SizedBox(height: 8),
+            const Notice('Sans réseau : ton accord est gardé sur ce téléphone. Il sera envoyé tout seul quand le réseau revient, '
+                'avec tes enregistrements.'),
+          ],
           const SizedBox(height: 10),
           // Le code épelé à voix haute, pour qui ne lit pas.
           Center(

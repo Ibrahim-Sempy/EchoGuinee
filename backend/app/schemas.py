@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Role = Literal["contributor", "annotator", "validator", "admin", "partner"]
-Use = Literal["research", "products", "education"]
+Use = Literal["research", "products", "education", "public_cc_by"]
 
 
 class ORM(BaseModel):
@@ -110,6 +110,12 @@ class ConsentIn(BaseModel):
     adult_confirmed: bool
     method: Literal["checkbox", "oral"] = "checkbox"
     client: str | None = Field(default=None, max_length=120)
+    # Accord donné HORS CONNEXION : identifiant et code de retrait créés sur le téléphone, envoyés à la
+    # synchronisation (idempotent : renvoyer le même accord ne crée pas de doublon).
+    id: uuid.UUID | None = None
+    withdrawal_code: str | None = Field(default=None, pattern=r"^\d{4}-\d{4}-\d{4}$")
+    given_offline: bool = False
+    client_granted_at: datetime | None = None
 
 
 class ConsentOut(BaseModel):
@@ -138,6 +144,9 @@ class RecordingMeta(BaseModel):
     consent_id: uuid.UUID
     mode: Literal["guided", "free", "image", "game", "quiz", "tale"] = "guided"
     prompt_id: int | None = None
+    # Texte de la consigne affichée (catalogue embarqué hors connexion) : sert à retrouver la consigne si
+    # son numéro diffère sur ce serveur.
+    prompt_text: str | None = Field(default=None, max_length=1000)
     context: dict = Field(default_factory=dict)
     client_created_at: datetime | None = None
     transcription: str | None = Field(default=None, max_length=2000)

@@ -9,6 +9,7 @@ import 'screens/games.dart';
 import 'screens/home.dart';
 import 'screens/pairs.dart';
 import 'screens/images.dart';
+import 'screens/lexicon.dart';
 import 'screens/me.dart';
 import 'screens/profile.dart';
 import 'screens/quiz.dart';
@@ -53,6 +54,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/jeux', builder: (_, _) => const GamesScreen()),
       GoRoute(path: '/paires', builder: (_, _) => const PairsScreen()),
+      GoRoute(path: '/lexique', builder: (_, _) => const LexiconScreen()),
       GoRoute(path: '/images', builder: (_, st) => ImagesScreen(initial: int.tryParse(st.uri.queryParameters['i'] ?? '') ?? 0)),
       GoRoute(
         path: '/textes',

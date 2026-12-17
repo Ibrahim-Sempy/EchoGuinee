@@ -24,8 +24,10 @@ from .config import get_settings
 from .models import Language, LanguageVariant, Recording
 from .storage import get_storage
 from .xlsx import write_xlsx
+from . import dataset_quality as dq
 
 SCHEMA_PATH = Path(__file__).with_name("export_schema.json")
+PUBLIC_USE = "public_cc_by"  # usage « publication ouverte » : seule la licence CC BY 4.0 autorise la redistribution
 
 
 def load_schema() -> dict:
@@ -72,6 +74,11 @@ def _value(source: str, rec: Recording, variant: LanguageVariant | None, audio_d
                                else (rec.prompt.params or {}).get("objet_fr") if rec.prompt and rec.prompt.kind == "image"
                                else None),
         "consent.id": str(rec.consent_id),
+        # Licence : CC BY 4.0 uniquement si la personne l'a explicitement accepté (jamais déduit d'un ancien accord).
+        "consent.licence": "CC BY 4.0" if PUBLIC_USE in (rec.consent.uses or []) else "usage restreint",
+        # Calculés après le contrôle de toutes les prises (découpes par locuteur, type de texte)
+        "computed.decoupe": None,
+        "computed.type_texte": None,
     }
     if source not in table:
         raise KeyError(f"Source inconnue dans export_schema.json : {source}")
@@ -129,6 +136,7 @@ def build_export(db: Session, purpose: str, languages: list[str] | None = None, 
     required = set(schema["required"])
     storage = get_storage()
     res = ExportResult()
+    kept: dict = {}  # enveloppes des prises retenues (détection des quasi-doublons)
 
     statuses = ("validated", "annotated") if include_review else ("validated",)
     q = select(Recording).where(Recording.status.in_(statuses)).order_by(Recording.received_at)
@@ -160,6 +168,13 @@ def build_export(db: Session, purpose: str, languages: list[str] | None = None, 
         missing = sorted(k for k in required if k in row and not row[k].strip())
         if missing:
             reasons.append("champs obligatoires vides : " + ", ".join(missing))
+        clip = (rec.quality or {}).get("clipping_ratio") or 0
+        if not reasons and clip > dq.MAX_CLIPPING_RATIO:
+            reasons.append(f"saturation ({clip:.2%} des échantillons)")
+        env = dq.envelope(data) if data is not None and not reasons else None
+        twin = dq.near_duplicate_of(env, kept) if env else None
+        if twin:
+            reasons.append(f"quasi-doublon de {twin}")
         bad = _format_errors(schema["columns"], row)
         if bad:
             reasons.append("hors format officiel : " + ", ".join(bad))
@@ -171,9 +186,16 @@ def build_export(db: Session, purpose: str, languages: list[str] | None = None, 
         res.rows.append(row)
         res.extra_rows.append({c["name"]: _cell(c, rec, variant, audio_dir) for c in schema.get("extra_columns", [])})
         res.included.append(rec)
+        if env:
+            kept[rec.code] = env
         if load_audio and data is not None:
             res.audio[f"{audio_dir}/{rec.code}.wav"] = data
 
+    # Découpes par locuteur et type de texte (mot isolé / phrase)
+    splits = dq.assign_splits(r["locuteur"] for r in res.rows)
+    for row, extra in zip(res.rows, res.extra_rows):
+        extra["decoupe"] = splits[row["locuteur"]]
+        extra["type_texte"] = dq.text_type(row["phrase_fr"])
     ids = [r.code for r in res.included]
     if len(ids) != len(set(ids)):
         res.errors.append("identifiants id_son en double")
@@ -199,10 +221,18 @@ def write_zip(res: ExportResult, purpose: str) -> bytes:
         w2.writeheader()
         w2.writerows(res.extra_rows)
     review = sum(1 for r in res.rows if r.get("statut") == "à revoir")
+    public = purpose == PUBLIC_USE
+    licence = "CC BY 4.0 (attribution : contributeurs et contributrices EchoGuinée)" if public else "usage restreint, non redistribuable"
+    generated_at = datetime.now(timezone.utc).isoformat()
+    takes = [{**row, "langue": ex.get("langue"), "domaine": ex.get("domaine"), "decoupe": ex.get("decoupe"),
+              "type_texte": ex.get("type_texte"), "duree_s": rec.duration_s}
+             for row, ex, rec in zip(res.rows, res.extra_rows, res.included, strict=True)]
+    stats = dq.build_stats(takes, res.excluded, generated_at)
 
     readme = (
         "# Corpus EchoGuinée\n\n"
         f"Usage autorisé : {purpose}\n"
+        f"Licence : {licence}\n"
         f"Enregistrements : {len(res.rows)} dont {len(res.rows) - review} « validé » (vérifiés par un humain distinct "
         f"du contributeur et de l'annotateur) et {review} « à revoir » (annotés, pas encore validés)\n"
         "donnees.csv : une ligne par son, colonnes du schéma officiel (id_son, fichier, phrase_fr, debut_s, fin_s, "
@@ -217,7 +247,11 @@ def write_zip(res: ExportResult, purpose: str) -> bytes:
         "Format audio : WAV PCM 16 bits, 16 kHz, mono, une phrase par fichier, 2 à 20 s.\n"
         "Un champ vide signifie « information non déclarée » : aucune valeur n'est inventée.\n"
         "Les preuves de consentement ne figurent pas dans cette archive ; id_consentement est une référence opaque.\n"
-        "Les voix sont potentiellement identifiantes : ne pas redistribuer hors du cadre autorisé.\n"
+        "splits/train.csv, validation.csv, test.csv : découpes par locuteur (une voix n'est jamais dans deux découpes).\n"
+        "datasheet.md et stats.json : fiche de données (contenu, répartition, contrôles, limites).\n"
+        + ("Redistribution autorisée sous CC BY 4.0 : chaque personne a coché explicitement la publication ouverte.\n"
+           if public else
+           "Les voix sont potentiellement identifiantes : ne pas redistribuer hors du cadre autorisé.\n")
     )
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
@@ -236,6 +270,14 @@ def write_zip(res: ExportResult, purpose: str) -> bytes:
         z.writestr("traductions.jsonl", "\n".join(translations) + "\n",
                    compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("README.md", readme, compress_type=zipfile.ZIP_DEFLATED)
+        for split in dq.SPLITS:
+            buf = io.StringIO()
+            w3 = csv.writer(buf, lineterminator="\r\n")
+            w3.writerow(["id_son", "fichier"])
+            w3.writerows([r["id_son"], r["fichier"]] for r, ex in zip(res.rows, res.extra_rows) if ex.get("decoupe") == split)
+            z.writestr(f"splits/{split}.csv", buf.getvalue().encode("utf-8-sig"), compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("datasheet.md", dq.datasheet(stats, res.excluded, purpose, licence), compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("stats.json", dq.stats_json(stats), compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("rapport_conformite.json", json.dumps(res.report, ensure_ascii=False, indent=2),
                    compress_type=zipfile.ZIP_DEFLATED)
         for name, data in res.audio.items():

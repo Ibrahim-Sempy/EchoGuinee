@@ -41,7 +41,7 @@ def utcnow() -> datetime:
 ROLES = ("contributor", "annotator", "validator", "admin", "partner")
 RECORDING_STATUSES = ("pending_annotation", "annotated", "validated", "rejected", "withdrawn")
 RECORDING_MODES = ("guided", "free", "image", "game", "quiz", "tale")
-CONSENT_USES = ("research", "products", "education")
+CONSENT_USES = ("research", "products", "education", "public_cc_by")  # public_cc_by : publication ouverte sous CC BY 4.0, cochée à part
 VALIDATION_DECISIONS = ("approve", "reject_audio", "reject_annotation")
 
 

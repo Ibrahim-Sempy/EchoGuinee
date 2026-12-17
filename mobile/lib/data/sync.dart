@@ -23,13 +23,16 @@ class SyncResult {
 enum Link { unknown, ok, unreachable }
 
 class SyncService {
-  SyncService(this.db, this.session, {this.ensureToken});
+  SyncService(this.db, this.session, {this.ensureToken, this.prepare});
 
   final AppDb db;
   final Session Function() session;
 
   /// Inscription anonyme de l'appareil si besoin (texte proposé hors connexion avant toute inscription).
   final Future<String> Function()? ensureToken;
+
+  /// Envoie d'abord la fiche et l'accord donnés hors connexion (sinon les voix seraient refusées).
+  final Future<bool> Function()? prepare;
   Future<SyncResult>? _running;
   final _link = StreamController<Link>.broadcast();
   Link lastLink = Link.unknown;
@@ -45,8 +48,22 @@ class SyncService {
   Future<SyncResult> _run() async {
     final r = SyncResult();
     var s = session();
+    if (s.pendingSetup && prepare != null) {
+      try {
+        await prepare!();
+        s = session();
+        _setLink(Link.ok);
+      } on ApiException catch (e) {
+        if (e.status == 0) _setLink(Link.unreachable);
+        r.lastError = e.message;
+      }
+    }
     final items = await db.toSend();
     if (items.isEmpty) return r;
+    if (s.pendingSetup) {
+      r.waiting = items.length; // fiche ou accord pas encore reçus par le serveur : les voix attendent
+      return r;
+    }
     if (s.token == null && ensureToken != null) {
       try {
         await ensureToken!();
@@ -153,6 +170,7 @@ final syncProvider = Provider<SyncService>((ref) {
     ref.watch(dbProvider),
     () => ref.read(sessionProvider),
     ensureToken: () => ref.read(sessionProvider.notifier).ensureDevice(),
+    prepare: () => ref.read(sessionProvider.notifier).completeSetup(),
   );
   ref.onDispose(s.dispose);
   return s;

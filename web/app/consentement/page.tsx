@@ -31,7 +31,8 @@ function Consent() {
   }, []);
 
   const toggle = (u: string) => setUses((s) => (s.includes(u) ? s.filter((x) => x !== u) : [...s, u]));
-  const canAccept = doc && voluntary && adult && uses.length > 0;
+  // Au moins un usage de base ; la publication ouverte (CC BY 4.0) est une case à part, facultative.
+  const canAccept = doc && voluntary && adult && uses.some((u) => u !== "public_cc_by");
 
   const accept = async () => {
     if (!doc) return;
@@ -94,6 +95,11 @@ function Consent() {
             <label className="check" key={k}><input type="checkbox" checked={uses.includes(k)} onChange={() => toggle(k)} />{l}</label>
           ))}
           <p className="small muted">Choisis au moins un usage. Tes enregistrements ne seront jamais utilisés pour un usage que tu n’as pas coché.</p>
+        </div>
+        <div className="card">
+          <strong>Publication ouverte (facultatif)</strong>
+          <label className="check"><input type="checkbox" checked={uses.includes("public_cc_by")} onChange={() => toggle("public_cc_by")} />J’accepte que mes voix validées soient publiées pour tout le monde, sous licence CC BY 4.0.</label>
+          <p className="small muted">Sans cette case, ta voix n’est jamais redistribuée publiquement. Une copie publiée ne peut plus être rappelée.</p>
         </div>
         {error && <div className="error">{error}</div>}
         <button className="btn navy block" disabled={!canAccept || busy} onClick={accept}>{busy ? "Enregistrement…" : "Accepter et continuer"}</button>

@@ -1,0 +1,178 @@
+{
+ "_comment": "Catalogue embarqué : utilisé au premier lancement sans réseau, remplacé par celui du serveur dès qu'il est joignable. Généré depuis une base neuve (python -m app.seed).",
+ "languages": [
+  {
+   "id": 1,
+   "iso_code": "fuf",
+   "name_fr": "Pular",
+   "native_name": "Pular",
+   "collection_enabled": true,
+   "variants": [
+    {
+     "id": 1,
+     "code": "fuuta-jallon",
+     "name": "Pular du Fouta-Djalon"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "iso_code": "sus",
+   "name_fr": "Soussou",
+   "native_name": "Sosoxui",
+   "collection_enabled": true,
+   "variants": []
+  },
+  {
+   "id": 3,
+   "iso_code": "emk",
+   "name_fr": "Maninka",
+   "native_name": "Maninkakan",
+   "collection_enabled": true,
+   "variants": []
+  },
+  {
+   "id": 4,
+   "iso_code": "kss",
+   "name_fr": "Kissi",
+   "native_name": "Kissi",
+   "collection_enabled": false,
+   "variants": []
+  },
+  {
+   "id": 5,
+   "iso_code": "gkp",
+   "name_fr": "Guerzé (Kpèlè)",
+   "native_name": "Kpɛlɛ",
+   "collection_enabled": true,
+   "variants": []
+  },
+  {
+   "id": 6,
+   "iso_code": "lom",
+   "name_fr": "Toma (Loma)",
+   "native_name": "Lörmàà",
+   "collection_enabled": false,
+   "variants": []
+  }
+ ],
+ "prompts.sentence": [
+  {
+   "id": 1,
+   "kind": "sentence",
+   "domain": "telecom",
+   "text_ref": "Je veux acheter un pass Internet de 2 Go.",
+   "intent": "ACHAT_PASS_INTERNET",
+   "params": {
+    "volume": "2Go"
+   },
+   "image": null
+  },
+  {
+   "id": 2,
+   "kind": "sentence",
+   "domain": "telecom",
+   "text_ref": "Je veux consulter mon solde.",
+   "intent": "CONSULTATION_SOLDE",
+   "params": {},
+   "image": null
+  },
+  {
+   "id": 3,
+   "kind": "sentence",
+   "domain": "telecom",
+   "text_ref": "Je veux acheter du crédit de 5 000 francs.",
+   "intent": "ACHAT_CREDIT",
+   "params": {
+    "montant": "5000"
+   },
+   "image": null
+  },
+  {
+   "id": 4,
+   "kind": "sentence",
+   "domain": "telecom",
+   "text_ref": "Envoie 10 000 francs à mon frère.",
+   "intent": "TRANSFERT_ARGENT",
+   "params": {
+    "montant": "10000",
+    "destinataire": "frère"
+   },
+   "image": null
+  },
+  {
+   "id": 5,
+   "kind": "sentence",
+   "domain": "commerce",
+   "text_ref": "Combien coûte le kilo de riz ?",
+   "intent": "DEMANDER_PRIX",
+   "params": {
+    "objet": "riz",
+    "quantite": "1kg"
+   },
+   "image": null
+  },
+  {
+   "id": 6,
+   "kind": "sentence",
+   "domain": "quotidien",
+   "text_ref": "Bonjour, comment allez-vous ?",
+   "intent": "SALUTATION",
+   "params": {},
+   "image": null
+  },
+  {
+   "id": 7,
+   "kind": "sentence",
+   "domain": "transport",
+   "text_ref": "Où se trouve la gare routière ?",
+   "intent": "DEMANDER_CHEMIN",
+   "params": {
+    "destination": "gare routière"
+   },
+   "image": null
+  },
+  {
+   "id": 8,
+   "kind": "sentence",
+   "domain": "sante",
+   "text_ref": "J'ai de la fièvre depuis hier.",
+   "intent": "SIGNALER_SYMPTOME",
+   "params": {
+    "symptome": "fièvre"
+   },
+   "image": null
+  }
+ ],
+ "prompts.game": [
+  {
+   "id": 9,
+   "kind": "game",
+   "domain": "telecom",
+   "text_ref": "Tu veux un forfait Internet de 5 000 francs : demande-le dans ta langue.",
+   "intent": "ACHAT_PASS_INTERNET",
+   "params": {
+    "montant": "5000"
+   },
+   "image": null
+  },
+  {
+   "id": 10,
+   "kind": "game",
+   "domain": "commerce",
+   "text_ref": "Au marché, demande le prix d'un kilo de riz.",
+   "intent": "DEMANDER_PRIX",
+   "params": {
+    "objet": "riz",
+    "quantite": "1kg"
+   },
+   "image": null
+  }
+ ],
+ "consent": {
+  "id": 2,
+  "version": "1.1",
+  "title": "Ta voix, tes droits",
+  "body": "Pourquoi ? EchoGuinée constitue un patrimoine de données en langues guinéennes (voix, textes) pour que les services numériques puissent un jour comprendre nos langues. EchoGuinée n'entraîne pas d'intelligence artificielle et n'exécute aucune transaction.\n\nCe que nous enregistrons : ta voix (une phrase par fichier), ta langue, et, si tu le souhaites, ton genre, ta tranche d'âge et ta région. Jamais ton nom ni ton numéro de téléphone.\n\nTa voix peut permettre de te reconnaître. Elle est stockée de façon protégée et n'est partagée qu'après validation, uniquement pour les usages que tu choisis.\n\nTu peux refuser sans aucune conséquence, et retirer ton accord à tout moment avec ton code de retrait : tes enregistrements sont alors supprimés de nos serveurs. Les copies déjà transmises à des partenaires avant le retrait ne peuvent pas être rappelées automatiquement ; elles sont signalées comme retirées.\n\nLa collecte vocale est réservée aux personnes de 18 ans et plus dans cette version.\n\nPublication ouverte (facultatif, à cocher à part) : si tu l'acceptes, tes enregistrements validés peuvent être publiés pour tout le monde sous la licence Creative Commons CC BY 4.0 (réutilisation libre en citant « contributeurs et contributrices EchoGuinée »). Une copie publiée ne peut plus être rappelée ; ton retrait arrête les publications suivantes. Sans cette case, ta voix n'est jamais redistribuée publiquement."
+ }
+}

@@ -135,7 +135,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          Text('Code locuteur : ${s.speakerCode ?? '—'}'),
+          Text('Code locuteur : ${s.speakerCode ?? (s.pendingSpeaker ? 'attribué au retour du réseau' : '—')}'),
           const Divider(height: 36),
           Text('Mon accord', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),

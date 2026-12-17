@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/db.dart';
@@ -94,7 +95,15 @@ class _TextsScreenState extends ConsumerState<TextsScreen> {
     final s = ref.watch(sessionProvider);
     final kinds = _kinds.where((k) => k.$1 != 'image_description' || widget.imageId != null);
     return Scaffold(
-      appBar: AppBar(title: const Text('Textes'), actions: const [Padding(padding: EdgeInsets.only(right: 12), child: SyncChip())]),
+      appBar: AppBar(title: const Text('Textes'), actions: [
+        IconButton(
+          key: const ValueKey('texts-lexicon'),
+          tooltip: 'Lexique : chercher un mot',
+          onPressed: () => context.push('/lexique'),
+          icon: const Icon(Icons.menu_book_rounded),
+        ),
+        const Padding(padding: EdgeInsets.only(right: 12), child: SyncChip()),
+      ]),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [

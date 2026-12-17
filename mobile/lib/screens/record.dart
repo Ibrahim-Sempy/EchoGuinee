@@ -15,7 +15,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../data/api.dart';
 import '../data/captions.dart';
+import '../data/coverage.dart';
 import '../data/db.dart';
 import '../data/guide.dart';
 import '../data/images.dart';
@@ -107,13 +109,38 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
     final n = ref.read(sessionProvider.notifier);
     setState(() => prompts = _filter(n.cached('prompts.$kind')));
     if (guided) {
-      n.prefetchCatalog().then((_) {
+      n.prefetchCatalog().then((_) async {
         if (!mounted) return;
         setState(() => prompts = _filter(n.cached('prompts.$kind')));
+        await _orderByCoverage();
+        if (!mounted) return;
         // Les phrases dites à voix haute dans la langue, gardées pour le hors-ligne.
         ref.read(voiceGuideProvider).prefetch([for (final x in prompts.take(40)) 'prompt-${x['id']}']);
       });
     }
+  }
+
+  /// Phrases guidées : d'abord celles que je n'ai pas dites, puis les moins couvertes (voix distinctes).
+  /// Hors connexion : dernière couverture connue + mes prises gardées sur le téléphone.
+  Map<int, int> voices = const {};
+  Future<void> _orderByCoverage() async {
+    if (widget.promptId != null || kind != 'sentence') return;
+    final s = ref.read(sessionProvider);
+    final n = ref.read(sessionProvider.notifier);
+    Map<String, dynamic>? r;
+    try {
+      (r, _) = await n.getOrCached('/prompts/coverage?lang=${s.lang}', 'coverage.${s.lang}');
+    } on ApiException {
+      r = null; // serveur en erreur : on garde l'ordre d'origine
+    }
+    final (v, mine) = readCoverage(r);
+    final local = localPromptIds(await ref.read(dbProvider).watchAll().first, s.lang!);
+    if (!mounted) return;
+    setState(() {
+      voices = v;
+      prompts = prioritizeByVoices(prompts, (x) => (x as Map)['id'] as int, v, {...mine, ...local});
+      idx = 0;
+    });
   }
 
   @override
@@ -262,6 +289,8 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
         'consent_id': s.consentId,
         'mode': widget.mode,
         'prompt_id': pr?['id'],
+        // Texte affiché : le serveur retrouve la consigne même si son numéro diffère (catalogue embarqué).
+        'prompt_text': pr?['text_ref'],
         'context': {'intent': pr?['intent'], 'domain': pr?['domain'], 'client': 'mobile'},
         'client_created_at': DateTime.now().toUtc().toIso8601String(),
         if (replacing != null) 'replaces': replacing,
@@ -366,7 +395,9 @@ class _RecordScreenState extends ConsumerState<RecordScreen> {
         padding: const EdgeInsets.all(20),
         children: [
           if (guided && prompts.length > 1 && phase != Phase.saved)
-            Text('Phrase ${idx % prompts.length + 1} sur ${prompts.length}', style: const TextStyle(color: muted, fontWeight: FontWeight.w600)),
+            Text('Phrase ${idx % prompts.length + 1} sur ${prompts.length}'
+                '${prompt != null && voices.isNotEmpty ? ' · ${voices[prompt!['id']] ?? 0} voix déjà' : ''}',
+                style: const TextStyle(color: muted, fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           if (phase == Phase.idle || phase == Phase.recording || phase == Phase.processing) ..._recordView(s),
           if (phase == Phase.review && analysis != null) ..._reviewView(s),

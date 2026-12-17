@@ -205,6 +205,38 @@ def quiz_audio(code: str, user: User = Depends(current_user), db: Session = Depe
     return Response(get_storage().get(rec.storage_key), media_type="audio/wav", headers={"Cache-Control": "private, no-store"})
 
 
+# ------------------------------------------------------------------ Lexique
+def _key(text: str) -> str:
+    """Clé de comparaison : Unicode NFC, espaces réduits, apostrophes droites, minuscules."""
+    import unicodedata
+    return " ".join(unicodedata.normalize("NFC", text).replace("’", "'").split()).lower()
+
+
+@router.get("/lexicon", summary="Lexique d'une langue : paires texte local ↔ français validées par un humain")
+def lexicon(lang: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Seulement des voix VALIDÉES (une autre personne a vérifié la transcription et le sens), dont le
+    consentement actif couvre l'éducation : la même règle que le quiz. Rien n'est traduit automatiquement."""
+    language = db.scalar(select(Language).where(Language.iso_code == lang))
+    if not language:
+        raise HTTPException(404, "Langue inconnue.")
+    entries: dict[tuple[str, str], dict] = {}
+    recs = db.scalars(select(Recording).where(Recording.language_id == language.id, Recording.status == "validated")
+                      .order_by(Recording.received_at)).unique()
+    for r in recs:
+        a = r.current_annotation
+        if not (a and a.transcription and a.translation_fr and r.consent.is_active
+                and "education" in (r.consent.uses or [])):
+            continue
+        local, fr = " ".join(a.transcription.split()), " ".join(a.translation_fr.split())
+        e = entries.setdefault((_key(local), _key(fr)), {
+            "local": local, "fr": fr, "domain": r.prompt.domain if r.prompt else None, "voices": set(), "audio": []})
+        e["voices"].add(r.speaker_id)
+        if len(e["audio"]) < 3:
+            e["audio"].append(r.code)
+    out = [{**e, "voices": len(e["voices"])} for e in entries.values()]
+    return {"language": lang, "entries": sorted(out, key=lambda e: _key(e["fr"]))}
+
+
 # ------------------------------------------------------------------ Défis collectifs
 @router.get("/community/stats", summary="Progression collective par langue et par région (agrégée, anonyme)")
 def community_stats(db: Session = Depends(get_db)):

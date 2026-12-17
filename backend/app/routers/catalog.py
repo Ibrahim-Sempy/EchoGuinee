@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from .. import schemas
 from ..db import get_db
-from ..models import ConsentDocument, InstructionAudio, Intent, Language, MediaImage, Prompt
+from ..models import ConsentDocument, InstructionAudio, Intent, Language, MediaImage, Prompt, Recording, User
+from ..security import current_user
 from ..storage import get_storage
 
 router = APIRouter(tags=["Catalogue"])
@@ -46,6 +47,21 @@ def prompts(kind: str | None = None, domain: str | None = None, limit: int = Que
     if domain:
         q = q.where(Prompt.domain == domain)
     return [prompt_out(p) for p in db.scalars(q).unique()]
+
+
+@router.get("/prompts/coverage", summary="Couverture des consignes dans une langue : voix distinctes, et les miennes")
+def prompts_coverage(lang: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Sert à proposer d'abord les phrases qui ont le moins de voix (jeu de données équilibré).
+    Compte les locuteurs distincts des prises non rejetées et non retirées."""
+    language = db.scalar(select(Language).where(Language.iso_code == lang))
+    if not language:
+        raise HTTPException(404, "Langue inconnue.")
+    live = (Recording.language_id == language.id, Recording.prompt_id.is_not(None),
+            Recording.status.not_in(("rejected", "withdrawn")))
+    voices = db.execute(select(Recording.prompt_id, func.count(func.distinct(Recording.speaker_id)))
+                        .where(*live).group_by(Recording.prompt_id)).all()
+    mine = db.scalars(select(Recording.prompt_id).where(*live, Recording.contributor_user_id == user.id).distinct()).all()
+    return {"voices": {str(pid): n for pid, n in voices}, "mine": sorted(mine)}
 
 
 @router.get("/images/{image_id}", response_class=Response, summary="Image d'élicitation")

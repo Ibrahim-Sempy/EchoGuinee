@@ -148,6 +148,18 @@
     {
       "name": "date_collecte",
       "source": "recording.received_at"
+    },
+    {
+      "name": "decoupe",
+      "source": "computed.decoupe"
+    },
+    {
+      "name": "type_texte",
+      "source": "computed.type_texte"
+    },
+    {
+      "name": "licence",
+      "source": "consent.licence"
     }
   ]
 }

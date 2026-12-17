@@ -82,7 +82,8 @@ def _consent_out(c: Consent, code: str | None = None) -> schemas.ConsentOut:
 
 @router.post("/consents", response_model=schemas.ConsentOut, status_code=201,
              summary="Enregistrer un consentement éclairé (renvoie un code de retrait, une seule fois)")
-def give_consent(body: schemas.ConsentIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def give_consent(body: schemas.ConsentIn, response: Response, user: User = Depends(current_user),
+                 db: Session = Depends(get_db)):
     if user.is_minor:
         raise HTTPException(403, "La collecte vocale auprès de mineurs n'est pas activée.")
     if not body.adult_confirmed:
@@ -90,13 +91,24 @@ def give_consent(body: schemas.ConsentIn, user: User = Depends(current_user), db
     sp = speaker_of(db, user)
     if not sp:
         raise HTTPException(409, "Crée d'abord ta fiche locuteur.")
+    if body.id is not None and (same := db.get(Consent, body.id)):
+        if same.speaker_id != sp.id:
+            raise HTTPException(409, "Identifiant de consentement déjà utilisé.")
+        response.status_code = 200  # renvoi après coupure réseau : pas de doublon
+        return _consent_out(same, body.withdrawal_code)
     doc = db.scalar(select(ConsentDocument).where(ConsentDocument.version == body.document_version))
-    if not doc or not doc.is_current:
+    # Hors connexion, la personne a lu la version embarquée dans l'application : elle reste valable pour cet
+    # accord même si une version plus récente a été publiée entre-temps (jamais pour un nouvel accord en ligne).
+    if not doc or (not doc.is_current and not body.given_offline):
         raise HTTPException(409, "Ce texte de consentement n'est plus en vigueur : relis la version actuelle.")
-    code = "-".join(f"{int.from_bytes(uuid.uuid4().bytes[:3], 'big') % 10000:04d}" for _ in range(3))
-    c = Consent(speaker_id=sp.id, document_id=doc.id, uses=sorted(set(body.uses)), adult_confirmed=True,
-                method=body.method, withdrawal_code_hash=sha256_hex(code),
-                evidence={"client": body.client, "user": user.pseudonym, "document_version": doc.version})
+    if "public_cc_by" in body.uses and doc.version < "1.1":
+        raise HTTPException(422, "La publication ouverte n'existe pas dans cette version du consentement.")
+    code = body.withdrawal_code or "-".join(f"{int.from_bytes(uuid.uuid4().bytes[:3], 'big') % 10000:04d}" for _ in range(3))
+    evidence = {"client": body.client, "user": user.pseudonym, "document_version": doc.version}
+    if body.given_offline:
+        evidence |= {"given_offline": True, "client_granted_at": body.client_granted_at.isoformat() if body.client_granted_at else None}
+    c = Consent(id=body.id or uuid.uuid4(), speaker_id=sp.id, document_id=doc.id, uses=sorted(set(body.uses)),
+                adult_confirmed=True, method=body.method, withdrawal_code_hash=sha256_hex(code), evidence=evidence)
     db.add(c)
     db.commit()
     db.refresh(c)
@@ -185,7 +197,11 @@ async def upload_recording(
         raise HTTPException(422, "La collecte n'est pas encore ouverte pour cette langue.")
     variant = variant_by_code(db, lang, meta.variant)
     prompt = db.get(Prompt, meta.prompt_id) if meta.prompt_id else None
-    if meta.prompt_id and not prompt:
+    if meta.prompt_text and (not prompt or prompt.text_ref != meta.prompt_text):
+        # Consigne venant du catalogue embarqué : on la retrouve par son texte ; sinon, voix sans consigne
+        # (jamais rattachée à une autre phrase que celle réellement affichée).
+        prompt = db.scalar(select(Prompt).where(Prompt.text_ref == meta.prompt_text).order_by(Prompt.id).limit(1))
+    elif meta.prompt_id and not prompt:
         raise HTTPException(422, "Consigne inconnue.")
     old = None
     if meta.replaces:

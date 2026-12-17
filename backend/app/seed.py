@@ -84,6 +84,15 @@ avant le retrait ne peuvent pas être rappelées automatiquement ; elles sont si
 
 La collecte vocale est réservée aux personnes de 18 ans et plus dans cette version."""
 
+# Version 1.1 : ajoute la publication ouverte (CC BY 4.0), à cocher à part. Les accords donnés sur la
+# version 1.0 ne l'autorisent jamais : ils ne sont pas transformés.
+CONSENT_V1_1 = CONSENT_V1 + """
+
+Publication ouverte (facultatif, à cocher à part) : si tu l'acceptes, tes enregistrements validés peuvent \
+être publiés pour tout le monde sous la licence Creative Commons CC BY 4.0 (réutilisation libre en citant \
+« contributeurs et contributrices EchoGuinée »). Une copie publiée ne peut plus être rappelée ; ton retrait \
+arrête les publications suivantes. Sans cette case, ta voix n'est jamais redistribuée publiquement."""
+
 IMAGE_MARKET = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-label="Scène de marché">
 <rect width="640" height="400" fill="#F2F5F8"/><rect x="0" y="300" width="640" height="100" fill="#E3E8EE"/>
 <path d="M80 150 L320 90 L560 150 Z" fill="#F57C00"/><rect x="110" y="150" width="420" height="20" fill="#0B1F3B"/>
@@ -174,7 +183,11 @@ def run(demo: bool = False) -> dict[str, str]:
                 db.add(Prompt(kind="image", domain=domain, text_ref=name, image_id=img.id, params={"objet_fr": objet}))
 
         if not db.scalar(select(ConsentDocument).where(ConsentDocument.version == "1.0")):
-            db.add(ConsentDocument(version="1.0", title="Ta voix, tes droits", body=CONSENT_V1, is_current=True))
+            db.add(ConsentDocument(version="1.0", title="Ta voix, tes droits", body=CONSENT_V1, is_current=False))
+        if not db.scalar(select(ConsentDocument).where(ConsentDocument.version == "1.1")):
+            for old in db.scalars(select(ConsentDocument).where(ConsentDocument.is_current.is_(True))):
+                old.is_current = False
+            db.add(ConsentDocument(version="1.1", title="Ta voix, tes droits", body=CONSENT_V1_1, is_current=True))
 
         s = get_settings()
         admin_pw = s.bootstrap_admin_password or secrets.token_urlsafe(12)

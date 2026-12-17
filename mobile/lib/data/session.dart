@@ -29,6 +29,8 @@ class Session {
     this.speakerCode,
     this.consentId,
     this.consentUses = const [],
+    this.pendingSpeaker = false,
+    this.pendingConsent = false,
   });
 
   final String apiBase;
@@ -40,7 +42,11 @@ class Session {
   final String? consentId;
   final List<String> consentUses;
 
-  bool get hasProfile => token != null && speakerCode != null;
+  /// Fiche de voix ou accord donnés hors connexion, pas encore envoyés au serveur.
+  final bool pendingSpeaker, pendingConsent;
+  bool get pendingSetup => pendingSpeaker || pendingConsent;
+
+  bool get hasProfile => (token != null && speakerCode != null) || pendingSpeaker;
   bool get canRecord => lang != null && hasProfile && consentId != null;
 
   Api api() => Api(apiBase, token: token);
@@ -65,7 +71,43 @@ class SessionNotifier extends Notifier<Session> {
       speakerCode: p.getString('eg.speaker'),
       consentId: p.getString('eg.consent'),
       consentUses: p.getStringList('eg.consentUses') ?? const [],
+      pendingSpeaker: p.containsKey('eg.pending.speaker'),
+      pendingConsent: p.containsKey('eg.pending.consent'),
     );
+  }
+
+  // ---- premier lancement sans réseau : fiche et accord gardés sur le téléphone, envoyés plus tard
+  Future<void> saveSpeakerOffline(Map<String, dynamic> body) async {
+    await _p.setString('eg.pending.speaker', jsonEncode(body));
+    await cacheObj('speaker', body);
+    ref.invalidateSelf();
+  }
+
+  Future<void> saveConsentOffline(Map<String, dynamic> body) async {
+    await _p.setString('eg.pending.consent', jsonEncode(body));
+    await setConsent(body['id'] as String, (body['uses'] as List).cast<String>());
+  }
+
+  /// Envoie ce qui a été fait hors connexion (inscription, fiche, accord), dans l'ordre.
+  /// Lève ApiException(0) tant que le serveur est injoignable ; renvoie true quand tout est envoyé.
+  Future<bool> completeSetup() async {
+    if (!state.pendingSetup) return true;
+    await ensureDevice();
+    final speaker = _p.getString('eg.pending.speaker');
+    if (speaker != null) {
+      final sp = (await state.api().send('PUT', '/me/speaker', jsonDecode(speaker)) as Map).cast<String, dynamic>();
+      await cacheObj('speaker', sp);
+      await _set('eg.speaker', sp['code'] as String);
+      await _p.remove('eg.pending.speaker');
+      ref.invalidateSelf();
+    }
+    final consent = _p.getString('eg.pending.consent');
+    if (consent != null) {
+      await state.api().send('POST', '/consents', jsonDecode(consent)); // idempotent : même identifiant
+      await _p.remove('eg.pending.consent');
+      ref.invalidateSelf();
+    }
+    return true;
   }
 
   Future<void> _set(String key, String? value) =>
@@ -210,6 +252,18 @@ class SessionNotifier extends Notifier<Session> {
       await cacheObj('quiz.pack', (await state.api().get('/quiz/pack') as Map).cast<String, dynamic>());
     } on ApiException {
       // hors connexion
+    }
+  }
+
+  /// Catalogue embarqué dans l'application (langues, phrases, missions, texte du consentement) :
+  /// installé seulement là où rien n'a encore été reçu du serveur. Le serveur le remplace dès qu'il répond.
+  Future<void> installOfflineCatalog(String json) async {
+    final cat = (jsonDecode(json) as Map).cast<String, dynamic>();
+    for (final key in const ['languages', 'prompts.sentence', 'prompts.game']) {
+      if (cached(key).isEmpty && cat[key] is List) await cache(key, cat[key] as List);
+    }
+    if (cachedObj('consent.doc') == null && cat['consent'] is Map) {
+      await cacheObj('consent.doc', (cat['consent'] as Map).cast<String, dynamic>());
     }
   }
 

@@ -46,7 +46,7 @@ def test_catalog(client):
 def test_consent_requires_adult(client):
     tok = client.post("/api/v1/auth/device", json={}).json()["token"]
     client.put("/api/v1/me/speaker", json={}, headers=auth(tok))
-    r = client.post("/api/v1/consents", json={"document_version": "1.0", "uses": ["research"],
+    r = client.post("/api/v1/consents", json={"document_version": "1.1", "uses": ["research"],
                                               "adult_confirmed": False}, headers=auth(tok))
     assert r.status_code == 422
 
@@ -258,3 +258,129 @@ def test_images_alternate_describe_and_name_object(client):
         assert describe["image"]["id"] == name["image"]["id"] and not describe["params"].get("objet_fr")
         assert name["params"]["objet_fr"] and name["params"]["objet_fr"] in name["text_ref"]
         assert name["domain"] == describe["domain"]
+
+
+def test_public_licence_splits_and_near_duplicates(client):
+    """CC BY 4.0 seulement sur accord explicite ; quasi-doublon écarté ; découpes et fiche de données dans le ZIP."""
+    import array as _array
+
+    admin = _staff(client, "admin", "admin-test-password")
+    assert client.post("/api/v1/admin/staff", json={"username": "val_pub", "password": "motdepasse-solide",
+                                                    "roles": ["validator"]}, headers=auth(admin)).status_code == 201
+    val = _staff(client, "val_pub", "motdepasse-solide")
+    base = make_test_wav(3.0, freq=503)
+    pcm = _array.array("h", base[44:])
+    pcm[8000] += 1  # un seul échantillon diffère : autre empreinte SHA-256, même enregistrement à l'oreille
+    near = base[:44] + pcm.tobytes()
+    codes = {}
+    for name, uses, wav in (("public", ("research", "public_cc_by"), base),
+                            ("prive", ("research",), make_test_wav(3.0, freq=611)),
+                            ("copie", ("research", "public_cc_by"), near)):
+        tok, consent = _contributor(client, uses=uses)
+        rid = uuid.uuid4()
+        up = _upload(client, tok, consent["id"], wav, rec_id=rid)
+        assert up.status_code == 201, up.text
+        codes[name] = up.json()["code"]
+        client.post(f"/api/v1/recordings/{rid}/annotations", headers=auth(admin),
+                    json={"transcription": f"phrase {name}", "translation_fr": f"Sens {name}"})
+        assert client.post(f"/api/v1/recordings/{rid}/validations", json={"decision": "approve"},
+                           headers=auth(val)).status_code == 200
+
+    rep = client.post("/api/v1/admin/exports/check", json={"purpose": "public_cc_by"}, headers=auth(admin)).json()
+    why = {e["id_son"]: " ".join(e["raisons"]) for e in rep["excluded_details"]}
+    assert codes["public"] not in why
+    assert "non autorisé" in why[codes["prive"]]  # accord de recherche seulement : jamais publié
+    assert why[codes["copie"]] == f"quasi-doublon de {codes['public']}"
+
+    exp = client.post("/api/v1/admin/exports", json={"purpose": "public_cc_by"}, headers=auth(admin)).json()
+    zf = zipfile.ZipFile(io.BytesIO(client.get(f"/api/v1/admin/exports/{exp['id']}/download", headers=auth(admin)).content))
+    meta = {m["id_son"]: m for m in csv.DictReader(io.StringIO(zf.read("metadonnees.csv").decode("utf-8-sig")))}
+    assert set(meta) == {codes["public"]} and meta[codes["public"]]["licence"] == "CC BY 4.0"
+    assert meta[codes["public"]]["decoupe"] == "train" and meta[codes["public"]]["type_texte"] == "mot"
+    assert {"splits/train.csv", "splits/validation.csv", "splits/test.csv", "datasheet.md", "stats.json"} <= set(zf.namelist())
+    assert codes["public"] in zf.read("splits/train.csv").decode("utf-8-sig")
+    assert "CC BY 4.0" in zf.read("README.md").decode() and "CC BY 4.0" in zf.read("datasheet.md").decode()
+    assert json.loads(zf.read("stats.json"))["prises"] == 1
+
+    # Export de recherche : la même voix privée y figure, avec une licence restreinte
+    rep = client.post("/api/v1/admin/exports/check", json={"purpose": "research"}, headers=auth(admin)).json()
+    assert codes["prive"] not in {e["id_son"] for e in rep["excluded_details"]}
+
+
+def test_speaker_splits_never_share_a_voice():
+    from app.dataset_quality import assign_splits, text_type
+
+    assert set(assign_splits(["L1001", "L1002"]).values()) == {"train"}
+    five = assign_splits([f"L100{i}" for i in range(5)])
+    assert sorted(five.values()) == ["test", "train", "train", "train", "validation"]
+    many = assign_splits([f"L{1000 + i}" for i in range(200)])
+    assert assign_splits([f"L{1000 + i}" for i in range(200)]) == many  # stable
+    assert 0.65 < list(many.values()).count("train") / 200 < 0.95
+    assert text_type("la marmite") == "mot" and text_type("Je veux du riz.") == "phrase"
+
+
+def test_prompt_coverage_counts_distinct_voices(client):
+    prompts = client.get("/api/v1/prompts?kind=sentence").json()
+    pid = prompts[0]["id"]
+    before = None
+    for i, freq in enumerate((701, 733)):
+        tok, consent = _contributor(client)
+        if before is None:
+            before = client.get("/api/v1/prompts/coverage?lang=fuf", headers=auth(tok)).json()["voices"].get(str(pid), 0)
+        assert _upload(client, tok, consent["id"], make_test_wav(3.0, freq=freq), prompt_id=pid).status_code == 201
+        cov = client.get("/api/v1/prompts/coverage?lang=fuf", headers=auth(tok)).json()
+        assert cov["voices"][str(pid)] == before + i + 1 and pid in cov["mine"]
+    assert client.get("/api/v1/prompts/coverage?lang=xx", headers=auth(tok)).status_code == 404
+
+
+def test_lexicon_only_human_validated_pairs(client):
+    """Le lexique ne montre que des paires validées par une autre personne, avec accord « éducation »."""
+    admin = _staff(client, "admin", "admin-test-password")
+    assert client.post("/api/v1/admin/staff", json={"username": "val_lex", "password": "motdepasse-solide",
+                                                    "roles": ["validator"]}, headers=auth(admin)).status_code == 201
+    val = _staff(client, "val_lex", "motdepasse-solide")
+    made = {}
+    for name, uses, freq, validate in (("ok", ("research", "education"), 811, True),
+                                       ("pas_educ", ("research",), 823, True),
+                                       ("pas_valide", ("research", "education"), 839, False)):
+        tok, consent = _contributor(client, uses=uses)
+        rid = uuid.uuid4()
+        made[name] = _upload(client, tok, consent["id"], make_test_wav(3.0, freq=freq), rec_id=rid, lang="sus").json()["code"]
+        client.post(f"/api/v1/recordings/{rid}/annotations", headers=auth(admin),
+                    json={"transcription": f"Lex  {name}", "translation_fr": f"Mot {name}"})
+        if validate:
+            assert client.post(f"/api/v1/recordings/{rid}/validations", json={"decision": "approve"},
+                               headers=auth(val)).status_code == 200
+    lex = client.get("/api/v1/lexicon?lang=sus", headers=auth(tok)).json()["entries"]
+    by_fr = {e["fr"]: e for e in lex}
+    assert by_fr["Mot ok"]["local"] == "Lex ok" and by_fr["Mot ok"]["audio"] == [made["ok"]] and by_fr["Mot ok"]["voices"] == 1
+    assert "Mot pas_educ" not in by_fr and "Mot pas_valide" not in by_fr
+
+
+def test_offline_first_consent_and_prompt_by_text(client):
+    """Premier lancement sans réseau : accord créé sur le téléphone, envoyé plus tard, sans doublon ;
+    la phrase du catalogue embarqué est retrouvée par son texte."""
+    tok = client.post("/api/v1/auth/device", json={}).json()["token"]
+    assert client.put("/api/v1/me/speaker", json={"age_band": "18-29"}, headers=auth(tok)).status_code == 200
+    cid = str(uuid.uuid4())
+    body = {"id": cid, "document_version": "1.1", "uses": ["research", "public_cc_by"], "adult_confirmed": True,
+            "withdrawal_code": "1234-5678-9012", "given_offline": True, "client_granted_at": "2026-12-17T09:00:00Z"}
+    first = client.post("/api/v1/consents", json=body, headers=auth(tok))
+    again = client.post("/api/v1/consents", json=body, headers=auth(tok))  # renvoi après coupure
+    assert first.status_code == 201 and again.status_code == 200 and first.json()["id"] == again.json()["id"] == cid
+    assert client.post("/api/v1/consents", json={**body, "withdrawal_code": "12-34"}, headers=auth(tok)).status_code == 422
+    other = client.post("/api/v1/auth/device", json={}).json()["token"]
+    client.put("/api/v1/me/speaker", json={}, headers=auth(other))
+    assert client.post("/api/v1/consents", json=body, headers=auth(other)).status_code == 409  # pas l'accord d'un autre
+
+    sentence = client.get("/api/v1/prompts?kind=sentence").json()[1]
+    rid = uuid.uuid4()
+    meta = {"id": str(rid), "language": "fuf", "consent_id": cid, "mode": "guided", "prompt_id": 999999,
+            "prompt_text": sentence["text_ref"]}
+    up = client.post("/api/v1/recordings", data={"metadata": json.dumps(meta)},
+                     files={"audio": ("a.wav", make_test_wav(3.0, freq=877), "audio/wav")}, headers=auth(tok))
+    assert up.status_code == 201, up.text
+    assert up.json()["prompt_id"] == sentence["id"]  # retrouvée par son texte, pas par le numéro 999999
+    # Le code de retrait choisi sur le téléphone fonctionne
+    w = client.post(f"/api/v1/consents/{cid}/withdraw", json={"withdrawal_code": "1234-5678-9012"}, headers=auth(tok))
+    assert w.status_code == 200, w.text

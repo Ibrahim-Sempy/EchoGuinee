@@ -21,7 +21,7 @@ def _staff(client, admin, name, roles):
 def _contributor(client, uses):
     h = auth(client.post("/api/v1/auth/device", json={}).json()["token"])
     client.put("/api/v1/me/speaker", json={"region": "Kankan", "mother_language": "emk"}, headers=h)
-    c = client.post("/api/v1/consents", json={"document_version": "1.0", "uses": uses, "adult_confirmed": True}, headers=h).json()
+    c = client.post("/api/v1/consents", json={"document_version": "1.1", "uses": uses, "adult_confirmed": True}, headers=h).json()
     return h, c
 
 

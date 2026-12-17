@@ -61,7 +61,8 @@ class TestWavRecorder implements VoiceRecorder {
   @override
   Future<String?> stop() async {
     _t?.cancel();
-    final freq = 150 + DateTime.now().millisecond.toDouble();
+    final now = DateTime.now();
+    final freq = 150 + now.millisecond + now.microsecond / 1000; // son unique : le serveur refuse un fichier déjà soumis
     final silent = silentNext;
     silentNext = false;
     await File(_path!).writeAsBytes(makeTestWav(seconds: 3.4, freq: freq, amplitude: silent ? 0 : 0.3));
@@ -134,7 +135,7 @@ void main() {
 
     Future<void> tap(Finder f) async {
       // Élément pas encore construit (plus bas dans une liste) : on fait défiler, comme le ferait la personne.
-      if (f.evaluate().isEmpty) await tester.scrollUntilVisible(f.first, 300, scrollable: find.byType(Scrollable).first);
+      if (f.evaluate().isEmpty) await tester.scrollUntilVisible(f, 300, scrollable: find.byType(Scrollable).hitTestable().first);
       await tester.ensureVisible(f.first);
       await tester.pump();
       await tester.tap(f.first);
@@ -157,7 +158,7 @@ void main() {
     await shot('profil');
     await tap(find.text('Continuer'));
     await waitFor(find.text('Ton accord'));
-    await waitFor(find.text('Je participe volontairement.'));
+    await waitFor(find.textContaining('Pourquoi ?'));
     await tap(find.text('Je participe volontairement.'));
     await tap(find.text('J’ai 18 ans ou plus.'));
     await tap(find.text('Recherche sur les langues guinéennes'));
@@ -292,7 +293,7 @@ void main() {
       router.go('/accueil');
       // l'accueil peut être resté défilé vers le bas (bande d'images) : on remonte jusqu'aux modules
       await waitFor(find.byWidgetPredicate((w) => w.runtimeType.toString() == 'HomeScreen'));
-      await tester.scrollUntilVisible(find.text('Que veux-tu faire ?'), -300, scrollable: find.byType(Scrollable).first);
+      await tester.scrollUntilVisible(find.text('Que veux-tu faire ?'), -300, scrollable: find.byType(Scrollable).hitTestable().first);
     }
 
     // 6. Accueil : les six modules
@@ -439,7 +440,8 @@ void main() {
     // L'équipe (vrais comptes de l'API de test) annote puis valide la 1re phrase.
     final device = Api(apiBase, token: prefs.getString('eg.token'));
     final mine = (await device.get('/me/recordings') as List).cast<Map>();
-    final first = mine.lastWhere((r) => (r['prompt_text'] as String?)?.contains('2 Go') ?? false);
+    // 1re phrase réellement enregistrée (l'ordre des phrases suit la couverture des voix, il peut varier).
+    final first = mine.lastWhere((r) => (r['prompt_text'] as String?)?.isNotEmpty ?? false);
     final answer = first['prompt_text'] as String;
     final admin = await Api(apiBase).send('POST', '/auth/login', {'username': 'admin', 'password': 'test-admin-pass'});
     final adminApi = Api(apiBase, token: admin['token'] as String);
