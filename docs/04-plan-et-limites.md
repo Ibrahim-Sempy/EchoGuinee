@@ -7,7 +7,7 @@
 | API FastAPI : auth, catalogue, locuteur, consentement, retrait | ✅ | pytest |
 | Envoi audio + vérification WAV serveur + idempotence | ✅ | pytest + test de fumée réel |
 | Annotation, validation indépendante, récompenses | ✅ | pytest + test de fumée réel |
-| Export WAV + CSV + contrôle de conformité, **au schéma officiel** (§ 4.3 : `id_son, fichier, phrase_fr, debut_s, fin_s, locuteur, genre, âge, région, statut`) ; compléments dans `metadonnees.csv` ; option « à revoir » | ✅ | pytest (en-tête exact, F/H, 30–49, validé / à revoir, 2 décimales) |
+| Export WAV + CSV + contrôle de conformité, **au schéma officiel** (§ 4.3 : `id_son, fichier, phrase_fr, debut_s, fin_s, locuteur, genre, âge, région, statut`) ; identifiants `E100041` / `L1007` (anciens identifiants renumérotés une fois au démarrage) ; UTF-8 avec BOM + copie `donnees.xlsx` pour Excel ; compléments dans `metadonnees.csv` ; option « à revoir » | ✅ | pytest (en-tête exact, E + 6 chiffres, L + 4 chiffres, BOM, xlsx, F/H, 30–49, validé / à revoir, 2 décimales, renumérotation idempotente) |
 | Quiz : pièces (2 par bonne réponse, +3 par série de 3, plafond 30/jour, sans XP), « Waouh ! » / rire en cas d'erreur, jouable hors connexion (réponses envoyées au retour du réseau) | ✅ API + mobile + web | pytest + parcours Windows |
 | Pseudonyme modifiable (3–20 caractères, unique, mots interdits, 3 changements/jour) ; réinitialisation par l'équipe | ✅ API + mobile + web | pytest + parcours Windows |
 | Admin : Contributeurs (pseudonymes, points, modération) et Quiz & pièces (statistiques) | ✅ | pytest + tsc |

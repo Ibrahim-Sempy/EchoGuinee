@@ -7,7 +7,8 @@ from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
-from .db import Base, engine
+from .db import Base, SessionLocal, engine
+from .services import renumber_official_codes
 from .routers import admin, auth, catalog, community, contributions, manage, partner, phrases, review
 
 
@@ -15,6 +16,8 @@ from .routers import admin, auth, catalog, community, contributions, manage, par
 async def lifespan(app: FastAPI):
     if get_settings().env in ("dev", "test"):
         Base.metadata.create_all(engine)  # en production : migrations SQL (backend/migrations)
+    with SessionLocal() as db:  # identifiants au format officiel (E100041, L1007) pour les données plus anciennes
+        renumber_official_codes(db)
     yield
 
 

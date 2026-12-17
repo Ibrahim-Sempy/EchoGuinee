@@ -75,7 +75,7 @@ Le schéma est créé par `backend/migrations/0001_initial.sql` (régénérer av
 3. Écouter « l'idée à dire » → appuyer sur le micro → parler → réécouter → Envoyer.
 4. **Jeux → Mon téléphone** : demander un pass Internet dans sa langue (intention `ACHAT_PASS_INTERNET`, simulation).
 5. Espace équipe (`/equipe/connexion`) : *annotateur* transcrit → *validateur* (autre personne) valide.
-6. *admin* → **Exports** : contrôle de conformité puis archive ZIP au schéma officiel : `donnees.csv` (`id_son, fichier, phrase_fr, debut_s, fin_s, locuteur, genre, âge, région, statut`) + `audios/*.wav` + `metadonnees.csv`.
+6. *admin* → **Exports** : contrôle de conformité puis archive ZIP au schéma officiel : `donnees.csv` (`id_son, fichier, phrase_fr, debut_s, fin_s, locuteur, genre, âge, région, statut`, identifiants `E100041` / `L1007`, UTF-8 avec BOM) + `donnees.xlsx` (même tableau, pour Excel) + `audios/*.wav` + `metadonnees.csv`. Chaque ligne est contrôlée au format officiel ; une ligne hors format est exclue avec sa raison.
 7. API partenaire : `POST /api/v1/admin/partner-keys` puis
    `GET /api/v1/partner/v1/intents/ACHAT_PASS_INTERNET/expressions?lang=fuf` avec l'en-tête `X-API-Key`.
 

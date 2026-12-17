@@ -29,7 +29,7 @@ from ..services import (
     intent_by_code,
     language_by_iso,
     level_for,
-    new_pseudonym,
+    next_official_code,
     now,
     recording_out,
     settle_rewards,
@@ -56,7 +56,7 @@ def upsert_speaker(body: schemas.SpeakerIn, user: User = Depends(current_user), 
         raise HTTPException(403, "La collecte vocale auprès de mineurs n'est pas activée.")
     sp = speaker_of(db, user)
     if not sp:
-        sp = Speaker(code=new_pseudonym("L", db, Speaker, Speaker.code), user_id=user.id)
+        sp = Speaker(code=next_official_code(db, Speaker.code, "L"), user_id=user.id)
         db.add(sp)
     lang = language_by_iso(db, body.mother_language, required=False)
     sp.gender, sp.age_band, sp.region, sp.prefecture = body.gender, body.age_band, body.region, body.prefecture
@@ -206,7 +206,7 @@ async def upload_recording(
     if db.scalar(select(Recording.id).where(Recording.sha256 == digest)):
         raise HTTPException(409, "Ce fichier audio a déjà été soumis.")
 
-    code = "E" + meta.id.hex[:10].upper()
+    code = next_official_code(db, Recording.code, "E")  # format officiel : E100041
     key = f"recordings/{lang.iso_code}/{meta.id}.wav"
     get_storage().put(key, data, "audio/wav")
 

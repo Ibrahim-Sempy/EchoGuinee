@@ -54,7 +54,7 @@ function Exports({ s }: { s: StaffSession }) {
   return (
     <>
       <h1>Exports du corpus</h1>
-      <p className="muted">Archive ZIP au format officiel : <code>donnees.csv</code> (une ligne par son : <code>id_son, fichier, phrase_fr, debut_s, fin_s, locuteur, genre, âge, région, statut</code>) + <code>audios/*.wav</code> (16 kHz, mono, 16 bits) + <code>metadonnees.csv</code> (langue, transcription, durée, intention…) + rapport de conformité. Seuls les sons au consentement actif couvrant l’usage choisi sont inclus. Les preuves de consentement ne sont jamais exportées.</p>
+      <p className="muted">Archive ZIP au format officiel : <code>donnees.csv</code> (une ligne par son : <code>id_son, fichier, phrase_fr, debut_s, fin_s, locuteur, genre, âge, région, statut</code> ; identifiants <code>E100041</code> et <code>L1007</code>) + <code>donnees.xlsx</code> (le même tableau, pour Excel) + <code>audios/*.wav</code> (16 kHz, mono, 16 bits) + <code>metadonnees.csv</code> (langue, transcription, durée, intention…) + rapport de conformité. Seuls les sons au consentement actif couvrant l’usage choisi sont inclus. Les preuves de consentement ne sont jamais exportées.</p>
       <section className="card stack" style={{ maxWidth: 760 }}>
         <label className="field">Usage de l’export
           <select value={purpose} onChange={(e) => { setPurpose(e.target.value); setReport(null); }}>

@@ -1,34 +1,153 @@
 {
-  "_comment": "Schéma officiel du hackathon (chapitre 4.3, « Le tableau donnees.csv : une ligne par son ») : donnees.csv contient exactement ces 10 colonnes, dans cet ordre. Les informations supplémentaires vont dans metadonnees.csv (même id_son). Un champ inconnu est laissé vide, jamais inventé. Modifier ce fichier, pas le code.",
+  "_comment": "Schéma officiel du hackathon (chapitre 4.3, « Le tableau donnees.csv : une ligne par son ») : donnees.csv contient exactement ces 10 colonnes, dans cet ordre. Les informations supplémentaires vont dans metadonnees.csv (même id_son). Un champ inconnu est laissé vide, jamais inventé. Modifier ce fichier, pas le code. Chaque colonne peut porter un contrôle de format (pattern ou allowed) : une ligne qui ne le respecte pas est exclue de l'export, avec la raison.",
   "csv_filename": "donnees.csv",
+  "xlsx_filename": "donnees.xlsx",
   "audio_dir": "audios",
-  "required": ["id_son", "fichier", "phrase_fr", "debut_s", "fin_s", "locuteur", "statut"],
+  "required": [
+    "id_son",
+    "fichier",
+    "phrase_fr",
+    "debut_s",
+    "fin_s",
+    "locuteur",
+    "statut"
+  ],
   "columns": [
-    {"name": "id_son", "source": "recording.code"},
-    {"name": "fichier", "source": "recording.file"},
-    {"name": "phrase_fr", "source": "annotation.translation_fr", "fallback": "prompt.sentence_fr"},
-    {"name": "debut_s", "source": "annotation.speech_start_s", "decimals": 2},
-    {"name": "fin_s", "source": "annotation.speech_end_s", "decimals": 2},
-    {"name": "locuteur", "source": "speaker.code"},
-    {"name": "genre", "source": "speaker.gender", "map": {"F": "F", "M": "H", "X": ""}},
-    {"name": "âge", "source": "speaker.age_band", "map": {"18-29": "18–29", "30-49": "30–49", "50-64": "50+", "65+": "50+"}},
-    {"name": "région", "source": "speaker.region"},
-    {"name": "statut", "source": "recording.status", "map": {"validated": "validé", "annotated": "à revoir", "pending_annotation": "à revoir"}}
+    {
+      "name": "id_son",
+      "source": "recording.code",
+      "pattern": "^E\\d{6}$"
+    },
+    {
+      "name": "fichier",
+      "source": "recording.file",
+      "pattern": "^audios/E\\d{6}\\.wav$"
+    },
+    {
+      "name": "phrase_fr",
+      "source": "annotation.translation_fr",
+      "fallback": "prompt.sentence_fr"
+    },
+    {
+      "name": "debut_s",
+      "source": "annotation.speech_start_s",
+      "decimals": 2,
+      "pattern": "^\\d+\\.\\d{2}$"
+    },
+    {
+      "name": "fin_s",
+      "source": "annotation.speech_end_s",
+      "decimals": 2,
+      "pattern": "^\\d+\\.\\d{2}$"
+    },
+    {
+      "name": "locuteur",
+      "source": "speaker.code",
+      "pattern": "^L\\d{4}$"
+    },
+    {
+      "name": "genre",
+      "source": "speaker.gender",
+      "map": {
+        "F": "F",
+        "M": "H",
+        "X": ""
+      },
+      "allowed": [
+        "F",
+        "H",
+        ""
+      ]
+    },
+    {
+      "name": "âge",
+      "source": "speaker.age_band",
+      "map": {
+        "18-29": "18–29",
+        "30-49": "30–49",
+        "50-64": "50+",
+        "65+": "50+"
+      },
+      "allowed": [
+        "18–29",
+        "30–49",
+        "50+",
+        ""
+      ]
+    },
+    {
+      "name": "région",
+      "source": "speaker.region"
+    },
+    {
+      "name": "statut",
+      "source": "recording.status",
+      "map": {
+        "validated": "validé",
+        "annotated": "à revoir",
+        "pending_annotation": "à revoir"
+      },
+      "allowed": [
+        "validé",
+        "à revoir"
+      ]
+    }
   ],
   "extra_csv_filename": "metadonnees.csv",
+  "extra_xlsx_filename": "metadonnees.xlsx",
   "extra_columns": [
-    {"name": "id_son", "source": "recording.code"},
-    {"name": "langue", "source": "language.iso"},
-    {"name": "variante", "source": "variant.code"},
-    {"name": "transcription_locale", "source": "annotation.transcription"},
-    {"name": "duree_s", "source": "recording.duration_s", "decimals": 3},
-    {"name": "tranche_age_detaillee", "source": "speaker.age_band"},
-    {"name": "genre_declare", "source": "speaker.gender"},
-    {"name": "mode_collecte", "source": "recording.mode"},
-    {"name": "domaine", "source": "prompt.domain"},
-    {"name": "intention", "source": "annotation.intent"},
-    {"name": "parametres", "source": "annotation.params"},
-    {"name": "id_consentement", "source": "consent.id"},
-    {"name": "date_collecte", "source": "recording.received_at"}
+    {
+      "name": "id_son",
+      "source": "recording.code"
+    },
+    {
+      "name": "langue",
+      "source": "language.iso"
+    },
+    {
+      "name": "variante",
+      "source": "variant.code"
+    },
+    {
+      "name": "transcription_locale",
+      "source": "annotation.transcription"
+    },
+    {
+      "name": "duree_s",
+      "source": "recording.duration_s",
+      "decimals": 3
+    },
+    {
+      "name": "tranche_age_detaillee",
+      "source": "speaker.age_band"
+    },
+    {
+      "name": "genre_declare",
+      "source": "speaker.gender"
+    },
+    {
+      "name": "mode_collecte",
+      "source": "recording.mode"
+    },
+    {
+      "name": "domaine",
+      "source": "prompt.domain"
+    },
+    {
+      "name": "intention",
+      "source": "annotation.intent"
+    },
+    {
+      "name": "parametres",
+      "source": "annotation.params"
+    },
+    {
+      "name": "id_consentement",
+      "source": "consent.id"
+    },
+    {
+      "name": "date_collecte",
+      "source": "recording.received_at"
+    }
   ]
 }

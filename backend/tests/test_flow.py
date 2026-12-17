@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import re
 import uuid
 import zipfile
 
@@ -128,12 +129,12 @@ def test_full_mvp_flow(client):
     assert exp.status_code == 200, exp.text
     z = client.get(f"/api/v1/admin/exports/{exp.json()['id']}/download", headers=auth(admin))
     zf = zipfile.ZipFile(io.BytesIO(z.content))
-    reader = csv.DictReader(io.StringIO(zf.read("donnees.csv").decode("utf-8")))
+    reader = csv.DictReader(io.StringIO(zf.read("donnees.csv").decode("utf-8-sig")))
     # Schéma officiel : exactement ces colonnes, dans cet ordre
     assert reader.fieldnames == ["id_son", "fichier", "phrase_fr", "debut_s", "fin_s", "locuteur", "genre", "âge",
                                  "région", "statut"]
     rows = list(reader)
-    meta = {m["id_son"]: m for m in csv.DictReader(io.StringIO(zf.read("metadonnees.csv").decode("utf-8")))}
+    meta = {m["id_son"]: m for m in csv.DictReader(io.StringIO(zf.read("metadonnees.csv").decode("utf-8-sig")))}
     row = next(r for r in rows if meta[r["id_son"]]["transcription_locale"].startswith("Mi yidi"))
     assert meta[row["id_son"]]["langue"] == "fuf" and meta[row["id_son"]]["intention"] == "ACHAT_PASS_INTERNET"
     assert row["genre"] == "F" and row["région"] == "Labé" and row["âge"] == "30–49" and row["statut"] == "validé"
@@ -143,6 +144,12 @@ def test_full_mvp_flow(client):
     links = [json.loads(line) for line in zf.read("traductions.jsonl").splitlines()]
     assert any(link["id_son"] == row["id_son"] and link["transcription_locale"].startswith("Mi yidi") for link in links)
     assert not any("consent" in n and n.endswith(".pdf") for n in zf.namelist())
+    # Format officiel : identifiants E + 6 chiffres et L + 4 chiffres, UTF-8 avec BOM pour Excel, copie .xlsx
+    assert zf.read("donnees.csv").startswith(b"\xef\xbb\xbfid_son,fichier,")
+    assert all(re.fullmatch(r"E\d{6}", r["id_son"]) and re.fullmatch(r"L\d{4}", r["locuteur"]) for r in rows)
+    assert {"donnees.xlsx", "metadonnees.xlsx"} <= set(zf.namelist())
+    sheet = zipfile.ZipFile(io.BytesIO(zf.read("donnees.xlsx"))).read("xl/worksheets/sheet1.xml").decode()
+    assert row["id_son"] in sheet and "<t>région</t>" in sheet
 
     # API partenaire
     key = client.post("/api/v1/admin/partner-keys", json={"label": "Opérateur télécom (démo)"},
@@ -172,14 +179,14 @@ def test_consent_scope_filters_export(client):
     admin = _staff(client, "admin", "admin-test-password")
     tok, consent = _contributor(client, uses=("education",))
     rid = uuid.uuid4()
-    assert _upload(client, tok, consent["id"], make_test_wav(3.0, freq=330), rec_id=rid,
-                   transcription="Jam waali").status_code == 201
+    up = _upload(client, tok, consent["id"], make_test_wav(3.0, freq=330), rec_id=rid, transcription="Jam waali")
+    assert up.status_code == 201 and re.fullmatch(r"E\d{6}", up.json()["code"])
     val = _staff(client, "val1", "motdepasse-solide")
     assert client.post(f"/api/v1/recordings/{rid}/validations", json={"decision": "approve"},
                        headers=auth(val)).status_code == 200
     rep = client.post("/api/v1/admin/exports/check", json={"purpose": "research"}, headers=auth(admin)).json()
     codes = [e["id_son"] for e in rep["excluded_details"]]
-    assert "E" + rid.hex[:10].upper() in codes
+    assert up.json()["code"] in codes
 
 
 def test_contributor_listens_redoes_and_deletes_own_recordings(client):
@@ -217,3 +224,27 @@ def test_contributor_listens_redoes_and_deletes_own_recordings(client):
     assert client.get(f"/api/v1/recordings/{second['id']}/audio", headers=auth(tok)).status_code == 404
     assert client.get("/api/v1/me/rewards", headers=auth(tok)).json()["xp_pending"] == 0
     assert client.delete(f"/api/v1/me/recordings/{second['id']}", headers=auth(tok)).status_code == 404
+
+
+def test_old_codes_are_renumbered_to_official_format(client):
+    """Des sons et locuteurs créés avant le format officiel reçoivent E100041 / L1007, une seule fois."""
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import Recording, Speaker
+    from app.services import renumber_official_codes
+
+    tok, consent = _contributor(client)
+    rid = uuid.uuid4()
+    assert _upload(client, tok, consent["id"], make_test_wav(3.0, freq=371), rec_id=rid).status_code == 201
+    with SessionLocal() as db:
+        rec = db.get(Recording, rid)
+        rec.code, rec.speaker.code = "E" + rid.hex[:10].upper(), "LHCYADT"  # anciens formats
+        db.commit()
+        assert renumber_official_codes(db) == {"E": 1, "L": 1}
+        rec = db.get(Recording, rid)
+        assert re.fullmatch(r"E\d{6}", rec.code) and re.fullmatch(r"L\d{4}", rec.speaker.code)
+        before = {r.code for r in db.scalars(select(Recording)).unique()}
+        assert renumber_official_codes(db) == {"E": 0, "L": 0}  # idempotent : rien ne bouge
+        assert {r.code for r in db.scalars(select(Recording)).unique()} == before
+        assert len({s.code for s in db.scalars(select(Speaker))}) == db.query(Speaker).count()

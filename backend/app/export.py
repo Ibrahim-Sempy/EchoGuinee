@@ -10,6 +10,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -22,6 +23,7 @@ from .audio import AudioError, inspect_wav
 from .config import get_settings
 from .models import Language, LanguageVariant, Recording
 from .storage import get_storage
+from .xlsx import write_xlsx
 
 SCHEMA_PATH = Path(__file__).with_name("export_schema.json")
 
@@ -72,6 +74,18 @@ def _value(source: str, rec: Recording, variant: LanguageVariant | None, audio_d
     if source not in table:
         raise KeyError(f"Source inconnue dans export_schema.json : {source}")
     return table[source]
+
+
+def _format_errors(columns: list[dict], row: dict) -> list[str]:
+    """Contrôle du format officiel, colonne par colonne (pattern ou liste de valeurs permises du schéma)."""
+    bad = []
+    for c in columns:
+        v = row.get(c["name"], "")
+        if "pattern" in c and v and not re.fullmatch(c["pattern"], v):
+            bad.append(f"{c['name']} = « {v} »")
+        elif "allowed" in c and v not in c["allowed"]:
+            bad.append(f"{c['name']} = « {v} »")
+    return bad
 
 
 def _cell(col: dict, rec: Recording, variant: LanguageVariant | None, audio_dir: str) -> str:
@@ -144,6 +158,11 @@ def build_export(db: Session, purpose: str, languages: list[str] | None = None, 
         missing = sorted(k for k in required if k in row and not row[k].strip())
         if missing:
             reasons.append("champs obligatoires vides : " + ", ".join(missing))
+        bad = _format_errors(schema["columns"], row)
+        if bad:
+            reasons.append("hors format officiel : " + ", ".join(bad))
+        if not missing and row.get("debut_s") and row.get("fin_s") and float(row["fin_s"]) <= float(row["debut_s"]):
+            reasons.append("fin_s doit être après debut_s")
         if reasons:
             res.excluded.append({"id_son": rec.code, "raisons": reasons})
             continue
@@ -165,14 +184,16 @@ def write_zip(res: ExportResult, purpose: str) -> bytes:
     schema = load_schema()
     columns = [c["name"] for c in schema["columns"]]
     csv_buf = io.StringIO()
-    writer = csv.DictWriter(csv_buf, fieldnames=columns, lineterminator="\n")
+    # CSV standard (RFC 4180) : séparateur virgule, point décimal, fins de ligne CRLF, UTF-8 avec BOM pour
+    # qu'Excel affiche correctement les accents (âge, région, validé).
+    writer = csv.DictWriter(csv_buf, fieldnames=columns, lineterminator="\r\n")
     writer.writeheader()
     writer.writerows(res.rows)
 
     extra_cols = [c["name"] for c in schema.get("extra_columns", [])]
     extra_buf = io.StringIO()
     if extra_cols:
-        w2 = csv.DictWriter(extra_buf, fieldnames=extra_cols, lineterminator="\n")
+        w2 = csv.DictWriter(extra_buf, fieldnames=extra_cols, lineterminator="\r\n")
         w2.writeheader()
         w2.writerows(res.extra_rows)
     review = sum(1 for r in res.rows if r.get("statut") == "à revoir")
@@ -186,6 +207,10 @@ def write_zip(res: ExportResult, purpose: str) -> bytes:
         "locuteur, genre, âge, région, statut).\n"
         "debut_s / fin_s : début et fin de la parole dans le fichier, en secondes (les silences sont ignorés).\n"
         "genre : F ou H (vide si non déclaré) ; âge : tranches 18–29, 30–49, 50+.\n"
+        "Encodage : UTF-8 (avec BOM), séparateur virgule, point décimal.\n"
+        "id_son : E suivi de 6 chiffres (E100041) ; fichier : audios/<id_son>.wav ; locuteur : L suivi de 4 chiffres (L1007).\n"
+        "statut : « validé » ou « à revoir ».\n"
+        "donnees.xlsx / metadonnees.xlsx : les mêmes tableaux, pour les ouvrir directement dans Excel.\n"
         "metadonnees.csv : informations complémentaires (langue, transcription, durée, intention…) reliées par id_son.\n"
         "Format audio : WAV PCM 16 bits, 16 kHz, mono, une phrase par fichier, 2 à 20 s.\n"
         "Un champ vide signifie « information non déclarée » : aucune valeur n'est inventée.\n"
@@ -194,9 +219,11 @@ def write_zip(res: ExportResult, purpose: str) -> bytes:
     )
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
-        z.writestr(schema["csv_filename"], csv_buf.getvalue().encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr(schema["csv_filename"], csv_buf.getvalue().encode("utf-8-sig"), compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr(schema["xlsx_filename"], write_xlsx(columns, res.rows, "donnees", numeric={"debut_s": 2, "fin_s": 2}))
         if extra_cols:
-            z.writestr(schema["extra_csv_filename"], extra_buf.getvalue().encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+            z.writestr(schema["extra_csv_filename"], extra_buf.getvalue().encode("utf-8-sig"), compress_type=zipfile.ZIP_DEFLATED)
+            z.writestr(schema["extra_xlsx_filename"], write_xlsx(extra_cols, res.extra_rows, "metadonnees", numeric={"duree_s": 3}))
         translations = (
             json.dumps({**row, **extra, "sha256": rec.sha256,
                         "annotation_id": rec.current_annotation.id},

@@ -21,6 +21,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const apiBase = String.fromEnvironment('ECHO_TEST_API');
 const shotsDir = String.fromEnvironment('SHOTS_DIR');
+// Pseudonyme montré dans les captures (vidéo de démo) ; vide = pseudonyme automatique.
+const demoPseudo = String.fromEnvironment('DEMO_PSEUDO');
 
 /// Faux sous-titreur : « entend » bonjour, comme le ferait le téléphone en français.
 class FakeCaptioner implements Captioner {
@@ -123,6 +125,13 @@ void main() {
       fail('Introuvable après $seconds s : $f');
     }
 
+    // Score affiché « Score : bonnes / total » (gardé sur le téléphone d'une ouverture du quiz à l'autre).
+    (int, int) score() {
+      final t = tester.widgetList<Text>(find.textContaining('Score : ')).first.data!;
+      final m = RegExp(r'Score : (\d+) / (\d+)').firstMatch(t)!;
+      return (int.parse(m.group(1)!), int.parse(m.group(2)!));
+    }
+
     Future<void> tap(Finder f) async {
       // Élément pas encore construit (plus bas dans une liste) : on fait défiler, comme le ferait la personne.
       if (f.evaluate().isEmpty) await tester.scrollUntilVisible(f.first, 300, scrollable: find.byType(Scrollable).first);
@@ -158,6 +167,9 @@ void main() {
     await waitFor(find.text('Merci ! Garde ce code secret.'));
     await shot('code-retrait');
     await tap(find.text('J’ai noté mon code, continuer'));
+    if (demoPseudo.isNotEmpty) {
+      await tester.runAsync(() => container.read(sessionProvider.notifier).setPseudonym(demoPseudo));
+    }
 
     // 3. Enregistrement guidé, en ligne
     await waitFor(find.textContaining('Phrase 1 sur'));
@@ -397,13 +409,16 @@ void main() {
     await tester.tap(field);
     await tester.pump();
     final suffix = DateTime.now().millisecondsSinceEpoch % 100000; // unique d'un essai à l'autre
-    await tester.enterText(field, 'Testeur Kéïta $suffix');
+    // Vidéo de démo : on garde le pseudonyme choisi d'un bout à l'autre du parcours.
+    final typed = demoPseudo.isNotEmpty ? demoPseudo.replaceAll('_', ' ') : 'Testeur Kéïta $suffix';
+    final expected = demoPseudo.isNotEmpty ? demoPseudo : 'Testeur_Keita_$suffix';
+    await tester.enterText(field, typed);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(tester.widget<TextField>(field).controller!.text, 'Testeur Kéïta $suffix');
+    expect(tester.widget<TextField>(field).controller!.text, typed);
     await tap(find.text('Enregistrer'));
-    await waitFor(find.text('Testeur_Keita_$suffix'));
+    await waitFor(find.text(expected));
     await shot('pseudonyme');
-    expect(prefs.getString('eg.pseudonym'), 'Testeur_Keita_$suffix');
+    expect(prefs.getString('eg.pseudonym'), expected);
 
     // 10. Quiz : rien tant qu'aucune voix n'est validée
     await home();
@@ -412,11 +427,12 @@ void main() {
     expect(find.textContaining('bientôt'), findsNothing);
     expect(find.text('Écoute'), findsNothing, reason: 'pas d’onglet Écoute sans voix validée');
     await shot('quiz-nos-langues');
+    final before1 = score();
     await tap(find.byKey(const ValueKey('quiz-option-0')));
     await waitFor(find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('quiz-') &&
         ('${(w.key as ValueKey).value}'.contains('-win-') || '${(w.key as ValueKey).value}'.contains('-miss-'))));
     await shot('quiz-nos-langues-reponse');
-    expect(find.textContaining(' / 1'), findsOneWidget); // une réponse comptée, juste ou non
+    expect(score().$2, before1.$2 + 1); // une réponse comptée, juste ou non (le score continue)
     await tap(find.text('Question suivante'));
     await waitFor(find.text('Question de culture'));
 
@@ -444,9 +460,10 @@ void main() {
         (w is Icon && w.icon == Icons.volume_up_rounded) || (w is Text && (w.data ?? '').startsWith('Lecture impossible'))));
     final playedOk = find.byIcon(Icons.volume_up_rounded).evaluate().isNotEmpty;
     debugPrint('Lecture audio du quiz : ${playedOk ? 'OK' : 'refusée par le lecteur de cette machine'}');
+    final before2 = score();
     await tap(find.text(answer));
     await waitFor(find.byKey(const ValueKey('quiz-coins')));
-    expect(find.text('Score : 1 / 1'), findsOneWidget);
+    expect(score(), (before2.$1 + 1, before2.$2 + 1));
     await shot('quiz-bravo');
 
     // 11. Défis : objectif de la langue, niveau, badge « Première voix » obtenu

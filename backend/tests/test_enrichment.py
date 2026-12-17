@@ -100,13 +100,15 @@ def test_quiz_uses_only_education_consent(client):
     admin = _admin(client)
     val = _staff(client, admin, "val_q", ["validator"])
     # Voix A : usage éducation autorisé ; voix B : recherche seulement
-    ids = {}
+    ids, codes = {}, {}
     for name, uses, freq in (("edu", ["education"], 410), ("res", ["research"], 420)):
         h, c = _contributor(client, uses)
         rid = str(uuid.uuid4())
         meta = {"id": rid, "language": "emk", "consent_id": c["id"], "transcription": f"phrase {name}"}
-        assert client.post("/api/v1/recordings", data={"metadata": json.dumps(meta)},
-                           files={"audio": ("a.wav", make_test_wav(3.0, freq=freq), "audio/wav")}, headers=h).status_code == 201
+        up = client.post("/api/v1/recordings", data={"metadata": json.dumps(meta)},
+                         files={"audio": ("a.wav", make_test_wav(3.0, freq=freq), "audio/wav")}, headers=h)
+        assert up.status_code == 201
+        codes[name] = up.json()["code"]
         # Le sens en français est ajouté par un annotateur
         client.post(f"/api/v1/recordings/{rid}/annotations", headers=admin,
                     json={"transcription": f"phrase {name}", "translation_fr": f"Sens {name}"})
@@ -119,10 +121,10 @@ def test_quiz_uses_only_education_consent(client):
         assert q["available"] and q["pool_size"] == 1
         seen.add(q["question_id"])
         assert "Sens edu" in q["options"]
-    assert seen == {"E" + uuid.UUID(ids["edu"]).hex[:10].upper()}
+    assert seen == {codes["edu"]}
     code = seen.pop()
     assert client.get(f"/api/v1/quiz/audio/{code}", headers=player).status_code == 200
-    assert client.get(f"/api/v1/quiz/audio/{'E' + uuid.UUID(ids['res']).hex[:10].upper()}", headers=player).status_code == 404
+    assert client.get(f"/api/v1/quiz/audio/{codes['res']}", headers=player).status_code == 404
     assert client.post("/api/v1/quiz/answer", json={"question_id": code, "choice": "Sens edu"}, headers=player).json()["correct"]
 
 
@@ -285,7 +287,7 @@ def test_export_include_review_marks_a_revoir(client):
     def statuts(include):
         e = client.post("/api/v1/admin/exports", json={"purpose": "research", "include_review": include}, headers=admin).json()
         z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/v1/admin/exports/{e['id']}/download", headers=admin).content))
-        return {r["phrase_fr"]: r["statut"] for r in csv.DictReader(io.StringIO(z.read("donnees.csv").decode("utf-8")))}
+        return {r["phrase_fr"]: r["statut"] for r in csv.DictReader(io.StringIO(z.read("donnees.csv").decode("utf-8-sig")))}
     assert "Il pleut." not in statuts(False)
     assert statuts(True)["Il pleut."] == "à revoir"
 

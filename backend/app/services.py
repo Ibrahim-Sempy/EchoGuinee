@@ -37,6 +37,38 @@ def new_pseudonym(prefix: str, db: Session, model, column) -> str:
     raise RuntimeError("Impossible de générer un pseudonyme unique.")
 
 
+# Identifiants au format officiel du hackathon (chapitre 4.3) : E100041 pour un son, L1007 pour un locuteur.
+OFFICIAL_CODES = {"E": (100001, 6), "L": (1001, 4)}
+
+
+def official_code_pattern(prefix: str) -> str:
+    return rf"^{prefix}\d{{{OFFICIAL_CODES[prefix][1]}}}$"
+
+
+def next_official_code(db: Session, column, prefix: str) -> str:
+    """Prochain numéro libre : le plus grand identifiant déjà au format + 1 (E100001, E100002…)."""
+    first, width = OFFICIAL_CODES[prefix]
+    taken = db.scalars(select(column).where(column.like(prefix + "_" * width))).all()
+    nums = [int(c[1:]) for c in taken if c[1:].isdigit()]
+    return f"{prefix}{max(nums, default=first - 1) + 1:0{width}d}"
+
+
+def renumber_official_codes(db: Session) -> dict[str, int]:
+    """Migration idempotente : donne un identifiant officiel aux sons et locuteurs qui n'en ont pas encore,
+    dans l'ordre d'arrivée. Les identifiants déjà conformes ne changent jamais."""
+    changed = {}
+    for model, column, order, prefix in ((Recording, Recording.code, Recording.received_at, "E"),
+                                         (Speaker, Speaker.code, Speaker.created_at, "L")):
+        pattern = _re.compile(official_code_pattern(prefix))
+        todo = [x for x in db.scalars(select(model).order_by(order)).unique().all() if not pattern.match(x.code or "")]
+        for x in todo:
+            x.code = next_official_code(db, column, prefix)
+            db.flush()
+        changed[prefix] = len(todo)
+    db.commit()
+    return changed
+
+
 def language_by_iso(db: Session, iso: str | None, *, required: bool = True) -> Language | None:
     if not iso:
         if required:
